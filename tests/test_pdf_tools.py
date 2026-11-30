@@ -107,3 +107,52 @@ def test_clean_env_restores_system_library_path():
     assert clean_env({"LD_LIBRARY_PATH": "/app/_internal", "LD_LIBRARY_PATH_ORIG": "/usr/lib",
                       "X": "1"}) == {"LD_LIBRARY_PATH": "/usr/lib", "X": "1"}
     assert "LD_LIBRARY_PATH" not in clean_env({"LD_LIBRARY_PATH": "/app/_internal"})
+
+
+def _texts_of(prs):
+    out = []
+    for slide in prs.slides:
+        out.append(([sh.text_frame.text for sh in slide.shapes if sh.has_text_frame],
+                    [sh for sh in slide.shapes if sh.shape_type == 13]))
+    return out
+
+
+def test_pptx_native_pdf_has_editable_text_and_textless_background(tmp_path):
+    import pymupdf
+    from pptx import Presentation
+    from modules.pdf_convert import converters
+    d = pymupdf.open()
+    pg = d.new_page()
+    pg.draw_rect(pymupdf.Rect(50, 200, 300, 300), fill=(1, 0, 0))
+    pg.insert_text((72, 100), "Hello editable world", fontsize=20)
+    pdf = tmp_path / "n.pdf"
+    d.save(str(pdf))
+    out = tmp_path / "n.pptx"
+    converters.pdf_to_pptx(str(pdf), str(out))
+    (texts, pics), = _texts_of(Presentation(str(out)))
+    assert texts == ["Hello editable world"] and len(pics) == 1
+    pix = pymupdf.Pixmap(__import__("io").BytesIO(pics[0].image.blob))
+    r = int(150 / 72 * 80)  # піксель усередині червоного прямокутника
+    assert pix.pixel(int(150 / 72 * 100), int(150 / 72 * 250))[:3] == (255, 0, 0)
+    text_zone = [pix.pixel(x, int(150 / 72 * 95)) for x in range(int(150 / 72 * 72), int(150 / 72 * 200))]
+    assert all(px[:3] == (255, 255, 255) for px in text_zone) and r > 0
+
+
+def test_pptx_ocr_pdf_has_text_only(tmp_path):
+    import pymupdf
+    from pptx import Presentation
+    from modules.pdf_convert import converters
+    src = pymupdf.open()
+    p = src.new_page()
+    p.insert_text((72, 100), "scan", fontsize=40)
+    pix = p.get_pixmap(dpi=100)
+    d = pymupdf.open()
+    pg = d.new_page()
+    pg.insert_image(pg.rect, pixmap=pix)
+    pg.insert_text((72, 100), "Recognised text", fontsize=12, render_mode=3, fontname="helv")
+    pdf = tmp_path / "s.pdf"
+    d.save(str(pdf))
+    out = tmp_path / "s.pptx"
+    converters.pdf_to_pptx(str(pdf), str(out))
+    (texts, pics), = _texts_of(Presentation(str(out)))
+    assert texts == ["Recognised text"] and pics == []

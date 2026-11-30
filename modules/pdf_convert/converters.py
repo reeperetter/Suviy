@@ -338,27 +338,94 @@ def _cell_value(value):
         return text
 
 
+def _page_is_scan(page):
+    """Сторінка - картинка на (майже) всю сторінку з текстовим шаром."""
+    if not page.get_text("text").strip():
+        return False
+    area = page.rect.width * page.rect.height
+    covered = 0.0
+    for info in page.get_image_info():
+        r = pymupdf.Rect(info["bbox"]) & page.rect
+        covered = max(covered, r.width * r.height)
+    return area > 0 and covered / area >= 0.7
+
+
+def _render_without_text(page, lines, zoom, path):
+    """Малює сторінку без тексту (картинки й векторна графіка лишаються) -
+    це фон слайда, поверх якого лягають редаговані текстові блоки."""
+    tmp = pymupdf.open()
+    try:
+        tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+        pg = tmp[0]
+        for ln in lines:
+            pg.add_redact_annot(pymupdf.Rect(ln["bbox"]), fill=False)
+        pg.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                            graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+        pg.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(path)
+    finally:
+        tmp.close()
+
+
 def pdf_to_pptx(src, out_path, dpi=150, **_):
-    """Кожна сторінка PDF - окремий слайд-картинка (вигляд зберігається
-    точно); витягнутий текст сторінки кладемо в нотатки слайда."""
+    """Кожна сторінка PDF - слайд із РЕДАГОВАНИМИ текстовими блоками.
+
+    * Звичайний PDF: фон - сторінка без тексту (зображення й графіка), поверх
+      нього абзаци у вигляді текстових полів у тих самих місцях.
+    * PDF після OCR (скан + невидимий текст): слайд містить лише розпізнаний
+      текст, без картинки скану (інакше текст дублювався б).
+    * Сторінка без тексту: картинка сторінки.
+    """
     from pptx import Presentation
-    from pptx.util import Emu
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_AUTO_SIZE
+    from pptx.util import Emu, Pt
+    from modules.pdf_translator.pdf_layout import extract_lines_from_page
+    from modules.pdf_translator.paragraphs import group_lines, join_paragraph
+
+    EMU = 12700  # 1 pt
     prs = Presentation()
     with pymupdf.open(src) as doc, tempfile.TemporaryDirectory() as tmp:
         if len(doc):
             r = doc[0].rect
-            prs.slide_width = Emu(int(r.width * 12700))
-            prs.slide_height = Emu(int(r.height * 12700))
+            prs.slide_width = Emu(int(r.width * EMU))
+            prs.slide_height = Emu(int(r.height * EMU))
         blank = prs.slide_layouts[6]
         zoom = dpi / 72.0
         for i, page in enumerate(doc, 1):
-            img = os.path.join(tmp, f"p{i}.png")
-            page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(img)
             slide = prs.slides.add_slide(blank)
-            slide.shapes.add_picture(img, 0, 0, prs.slide_width, prs.slide_height)
-            text = page.get_text("text").strip()
-            if text:
-                slide.notes_slide.notes_text_frame.text = text
+            lines = extract_lines_from_page(page)
+            img = os.path.join(tmp, f"p{i}.png")
+            if not lines:
+                page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).save(img)
+                slide.shapes.add_picture(img, 0, 0, prs.slide_width, prs.slide_height)
+                continue
+            if not _page_is_scan(page):
+                _render_without_text(page, lines, zoom, img)
+                slide.shapes.add_picture(img, 0, 0, prs.slide_width, prs.slide_height)
+            for group in group_lines(lines):
+                text = join_paragraph([lines[k]["text"] for k in group])
+                if not text:
+                    continue
+                x0 = min(lines[k]["bbox"][0] for k in group)
+                y0 = min(lines[k]["bbox"][1] for k in group)
+                x1 = max(lines[k]["bbox"][2] for k in group)
+                y1 = max(lines[k]["bbox"][3] for k in group)
+                first = lines[group[0]]
+                width = (x1 - x0) * 1.05 + 4  # запас: інший шрифт ширший
+                box = slide.shapes.add_textbox(
+                    Emu(int(x0 * EMU)), Emu(int(y0 * EMU)),
+                    Emu(int(width * EMU)), Emu(int(max(y1 - y0, 8) * EMU)))
+                tf = box.text_frame
+                tf.word_wrap = True
+                tf.auto_size = MSO_AUTO_SIZE.NONE
+                tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+                run = tf.paragraphs[0].add_run()
+                run.text = text
+                run.font.size = Pt(max(5, min(float(first.get("size") or 12), 96)))
+                run.font.name = "Arial"
+                run.font.bold = bool(first.get("bold"))
+                color = int(first.get("color") or 0)
+                run.font.color.rgb = RGBColor((color >> 16) & 255, (color >> 8) & 255, color & 255)
     prs.save(out_path)
     return [out_path]
 

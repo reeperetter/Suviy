@@ -65,7 +65,9 @@ def extract_lines_from_page(page):
             lines.append(
                 {"text": text, "bbox": (x0, y0, x1, y1), "page_coords": True,
                  "size": max(s.get("size", 0) for s in spans),
-                 "font": spans[0].get("font", "")}
+                 "font": spans[0].get("font", ""),
+                 "color": spans[0].get("color", 0),
+                 "bold": bool(spans[0].get("flags", 0) & 16)}
             )
     return lines
 

@@ -8,6 +8,8 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 from modules.common import crashlog
 crashlog.setup()
+from modules.common import extproc
+extproc.install()
 
 from PyQt5 import QtGui, QtWidgets
 

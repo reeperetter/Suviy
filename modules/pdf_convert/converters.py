@@ -198,13 +198,71 @@ def pdf_to_txt(src, out_path, **_):
     if not text.strip():
         raise RuntimeError(
             "У PDF немає текстового шару (схоже, це скан). Спершу "
-            "розпізнайте його у вкладці «OCR».")
+            "розпізнайте його у вкладці «Розпізнавання тексту PDF».")
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(text + "\n")
     return [out_path]
 
 
+def _is_scan_with_text_layer(doc):
+    """PDF після OCR: сторінки - це сканована картинка на всю сторінку з
+    невидимим текстовим шаром. pdf2docx такий текст ігнорує (бачить лише
+    картинку), тому для таких файлів потрібне власне перетворення."""
+    text_pages = scans = 0
+    for page in doc:
+        if not page.get_text("text").strip():
+            continue
+        text_pages += 1
+        area = page.rect.width * page.rect.height
+        covered = 0.0
+        for info in page.get_image_info():
+            r = pymupdf.Rect(info["bbox"]) & page.rect
+            covered = max(covered, r.width * r.height)
+        if area > 0 and covered / area >= 0.7:
+            scans += 1
+    return text_pages > 0 and scans / text_pages >= 0.5
+
+
+def _text_layer_to_docx(doc, out_path):
+    """DOCX з розпізнаного тексту: абзаци у порядку читання, розрив сторінки
+    між сторінками PDF. Картинок сторінок у документ не кладемо."""
+    import docx
+    from docx.shared import Pt, Cm
+    from docx.enum.text import WD_BREAK
+    from modules.pdf_translator.pdf_layout import extract_lines_from_page
+    from modules.pdf_translator.paragraphs import group_lines, join_paragraph
+
+    out = docx.Document()
+    if len(doc):
+        r = doc[0].rect
+        sec = out.sections[0]
+        sec.page_width, sec.page_height = Pt(r.width), Pt(r.height)
+        for side in ("left_margin", "right_margin", "top_margin", "bottom_margin"):
+            setattr(sec, side, Cm(1.5))
+    for pno, page in enumerate(doc):
+        lines = extract_lines_from_page(page)
+        # Розмір/гарнітура невидимого OCR-шару нерівні від рядка до рядка,
+        # тому для групування в абзаци лишаємо лише геометрію.
+        geometry = [{"text": ln["text"], "bbox": ln["bbox"]} for ln in lines]
+        for group in group_lines(geometry):
+            text = join_paragraph([lines[i]["text"] for i in group])
+            if not text:
+                continue
+            para = out.add_paragraph()
+            run = para.add_run(text)
+            size = lines[group[0]].get("size")
+            if size:
+                run.font.size = Pt(max(6, min(float(size), 28)))
+        if pno < len(doc) - 1:
+            out.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+    out.save(out_path)
+
+
 def pdf_to_docx(src, out_path, **_):
+    with pymupdf.open(src) as doc:
+        if _is_scan_with_text_layer(doc):
+            _text_layer_to_docx(doc, out_path)
+            return [out_path]
     try:
         from pdf2docx import Converter
     except ImportError:

@@ -74,3 +74,36 @@ def test_resolve_output_path_collisions(tmp_path):
     open(first, "w").close()
     assert resolve_output_path(str(tmp_path), "b.pdf", "_x", set(), True)
     assert resolve_output_path(str(tmp_path), "a.pdf", "_x", set(), True) is None
+
+
+def test_ocr_pdf_to_docx_has_text_not_picture(tmp_path):
+    import docx
+    import pymupdf
+    from modules.pdf_convert import converters
+    src = pymupdf.open()
+    p = src.new_page()
+    p.insert_text((72, 100), "scan", fontsize=40)
+    pix = p.get_pixmap(dpi=100)
+    d = pymupdf.open()
+    for _ in range(2):
+        pg = d.new_page()
+        pg.insert_image(pg.rect, pixmap=pix)
+        for k, t in enumerate(["First line of the paragraph which", "continues here and ends.",
+                               "Second paragraph."]):
+            pg.insert_text((72, 100 + (k * 14 if k < 2 else 70)), t, fontsize=12,
+                           render_mode=3, fontname="helv")
+    pdf = tmp_path / "a.pdf"
+    d.save(str(pdf))
+    out = tmp_path / "a.docx"
+    converters.pdf_to_docx(str(pdf), str(out))
+    texts = [x.text for x in docx.Document(str(out)).paragraphs if x.text.strip()]
+    assert len(texts) == 4 and texts[0].startswith("First line")
+    assert "ends." in texts[0] and texts[1] == "Second paragraph."
+    assert len(docx.Document(str(out)).inline_shapes) == 0
+
+
+def test_clean_env_restores_system_library_path():
+    from modules.common.extproc import clean_env
+    assert clean_env({"LD_LIBRARY_PATH": "/app/_internal", "LD_LIBRARY_PATH_ORIG": "/usr/lib",
+                      "X": "1"}) == {"LD_LIBRARY_PATH": "/usr/lib", "X": "1"}
+    assert "LD_LIBRARY_PATH" not in clean_env({"LD_LIBRARY_PATH": "/app/_internal"})

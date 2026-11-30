@@ -12,6 +12,7 @@ from modules.pdf_rotator.rotator_widget import PDFBatchRotatorWidget
 from modules.pdf_compressor.compressor_widget import PDFBatchCompressorWidget
 from modules.pdf_merge.merge_widget import PDFMergeWidget
 from modules.pdf_split.split_widget import PDFSplitWidget
+from modules.pdf_scan.scan_widget import ScanWidget
 from settings_page import SettingsPage
 
 
@@ -20,7 +21,7 @@ class ModernSidebar(QtWidgets.QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedWidth(240)
+        self.setFixedWidth(270)
         self.setObjectName("Sidebar")
         self._init_ui()
 
@@ -53,6 +54,7 @@ class ModernSidebar(QtWidgets.QFrame):
         self.btn_rotate = self._create_nav_button("Поворот сторінок", "rotate", 6)
         self.btn_translate = self._create_nav_button("Переклад PDF", "translate", 7)
         self.btn_ocr = self._create_nav_button("Розпізнавання тексту PDF", "ocr", 8)
+        self.btn_scan = self._create_nav_button("Сканування", "scan", 9)
 
         layout.addWidget(self.btn_home)
         layout.addWidget(self.btn_convert)
@@ -63,10 +65,11 @@ class ModernSidebar(QtWidgets.QFrame):
         layout.addWidget(self.btn_rotate)
         layout.addWidget(self.btn_translate)
         layout.addWidget(self.btn_ocr)
+        layout.addWidget(self.btn_scan)
 
         layout.addStretch()
 
-        self.btn_settings = self._create_nav_button("Налаштування", "settings", 9)
+        self.btn_settings = self._create_nav_button("Налаштування", "settings", 10)
         layout.addWidget(self.btn_settings)
 
         version_label = QtWidgets.QLabel("reeperetter")
@@ -127,6 +130,7 @@ class HomePage(QtWidgets.QWidget):
             (6, "Поворот сторінок", "Пакетний поворот сторінок PDF-файлів на 90°/180°/270° без обрізки.", "rotate"),
             (7, "Переклад PDF", "Переклад PDF українською, російською чи англійською зі збереженням макета.", "translate"),
             (8, "Розпізнавання тексту PDF", "Розпізнавання тексту у відсканованих PDF: PDF з виділюваним текстом та/або DOCX/TXT.", "ocr"),
+            (9, "Сканування", "Сканування з МФП і мережевих сканерів (AirScan) у PDF: скло, автоподавач, кілька сторінок.", "scan"),
         ]
 
         cards = []
@@ -170,7 +174,8 @@ class MainHubWindow(QtWidgets.QMainWindow):
     # ------------------------------------------------ гарячі клавіші --
     SHORTCUTS = [
         ("Ctrl+O", "Додати файли в поточному інструменті"),
-        ("Ctrl+0 … Ctrl+9", "Перейти до розділу (0 - Головна, 9 - Налаштування)"),
+        ("Ctrl+0 … Ctrl+9", "Перейти до розділу (0 - Головна, 9 - Сканування)"),
+        ("Ctrl+,", "Налаштування"),
         ("Ctrl+Q", "Вийти"),
     ]
 
@@ -185,6 +190,7 @@ class MainHubWindow(QtWidgets.QMainWindow):
 
         add("Ctrl+O", self._shortcut_add_files)
         add("Ctrl+Q", self.close)
+        add("Ctrl+,", lambda: self.go_to_module(10))
         for i in range(0, 10):
             add(f"Ctrl+{i}", lambda i=i: self.go_to_module(i))
 
@@ -229,6 +235,7 @@ class MainHubWindow(QtWidgets.QMainWindow):
         self.compressor_widget = PDFBatchCompressorWidget()
         self.merge_widget = PDFMergeWidget()
         self.split_widget = PDFSplitWidget()
+        self.scan_widget = ScanWidget()
         self.settings_page = SettingsPage(self.SHORTCUTS)
 
         self.home_page = HomePage()
@@ -243,6 +250,7 @@ class MainHubWindow(QtWidgets.QMainWindow):
         self.stack.addWidget(self.rotator_widget)
         self.stack.addWidget(self.translate_widget)
         self.stack.addWidget(self.ocr_widget)
+        self.stack.addWidget(self.scan_widget)
         self.stack.addWidget(self.settings_page)
 
         main_layout.addWidget(self.stack, stretch=1)

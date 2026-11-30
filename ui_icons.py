@@ -154,6 +154,17 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 32) -> QtG
         path.lineTo(26, 21)
         p.drawPath(path)
 
+    elif icon_type == "scan":
+        # Планшетний сканер: корпус зі скляною кришкою і променем світла.
+        p.drawRoundedRect(3, 15, 26, 11, 3, 3)
+        path = QtGui.QPainterPath()
+        path.moveTo(6, 15)
+        path.lineTo(10, 7)
+        path.lineTo(22, 7)
+        path.lineTo(26, 15)
+        p.drawPath(path)
+        p.drawLine(7, 21, 25, 21)
+
     elif icon_type == "merge":
         # Дві сторінки, що зливаються в одну стрілкою.
         p.drawRoundedRect(3, 5, 11, 14, 2, 2)

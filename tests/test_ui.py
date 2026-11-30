@@ -146,7 +146,7 @@ def test_settings_page_workers_and_model_state(qapp, monkeypatch, tmp_path):
     app_settings().setValue("ocr/workers", 0)
     w = hub_window.MainHubWindow()
     page = w.settings_page
-    assert w.stack.count() == 10 and w.sidebar.btn_settings.text() == "Налаштування"
+    assert w.stack.count() == 11 and w.sidebar.btn_settings.text() == "Налаштування"
 
     # кількість потоків: збереження і використання в OCR
     page.workers_combo.setCurrentIndex(page.workers_combo.findData(3))

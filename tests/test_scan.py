@@ -1,0 +1,185 @@
+import io
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pymupdf
+import pytest
+from PIL import Image
+
+from modules.pdf_scan import assemble, escl
+
+CAPS = b"""<?xml version="1.0"?>
+<scan:ScannerCapabilities xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm"
+  xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03">
+ <pwg:Version>2.6</pwg:Version><pwg:MakeAndModel>Test MFP 3000</pwg:MakeAndModel>
+ <scan:Platen><scan:PlatenInputCaps>
+  <scan:MinWidth>16</scan:MinWidth><scan:MaxWidth>2550</scan:MaxWidth>
+  <scan:MinHeight>16</scan:MinHeight><scan:MaxHeight>3507</scan:MaxHeight>
+  <scan:SettingProfiles><scan:SettingProfile>
+   <scan:ColorModes><scan:ColorMode>BlackAndWhite1</scan:ColorMode><scan:ColorMode>Grayscale8</scan:ColorMode><scan:ColorMode>RGB24</scan:ColorMode></scan:ColorModes>
+   <scan:DocumentFormats><pwg:DocumentFormat>application/pdf</pwg:DocumentFormat><pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat></scan:DocumentFormats>
+   <scan:SupportedResolutions><scan:DiscreteResolutions>
+     <scan:DiscreteResolution><scan:XResolution>200</scan:XResolution><scan:YResolution>200</scan:YResolution></scan:DiscreteResolution>
+     <scan:DiscreteResolution><scan:XResolution>300</scan:XResolution><scan:YResolution>300</scan:YResolution></scan:DiscreteResolution>
+   </scan:DiscreteResolutions></scan:SupportedResolutions>
+  </scan:SettingProfile></scan:SettingProfiles>
+ </scan:PlatenInputCaps></scan:Platen>
+ <scan:Adf>
+  <scan:AdfSimplexInputCaps><scan:MaxWidth>2550</scan:MaxWidth><scan:MaxHeight>4200</scan:MaxHeight>
+   <scan:SettingProfiles><scan:SettingProfile><scan:ColorModes><scan:ColorMode>RGB24</scan:ColorMode></scan:ColorModes>
+   <scan:SupportedResolutions><scan:ResolutionRange><scan:XResolution><scan:Min>75</scan:Min><scan:Max>600</scan:Max></scan:XResolution></scan:ResolutionRange></scan:SupportedResolutions>
+   </scan:SettingProfile></scan:SettingProfiles></scan:AdfSimplexInputCaps>
+  <scan:AdfDuplexInputCaps><scan:MaxWidth>2550</scan:MaxWidth><scan:MaxHeight>4200</scan:MaxHeight></scan:AdfDuplexInputCaps>
+ </scan:Adf>
+</scan:ScannerCapabilities>"""
+
+
+def jpeg(color, size=(120, 160)):
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "JPEG", dpi=(300, 300))
+    return buf.getvalue()
+
+
+@pytest.fixture
+def fake_mfp():
+    state = {"posted": [], "deleted": 0, "sheets": 2, "served": 0}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path.endswith("/ScannerCapabilities"):
+                self._send(200, CAPS, "text/xml")
+            elif self.path.endswith("/NextDocument"):
+                if state["served"] < state["sheets"]:
+                    state["served"] += 1
+                    self._send(200, jpeg((200, 10 * state["served"], 10)), "image/jpeg")
+                else:
+                    self._send(404, b"")
+            else:
+                self._send(404, b"")
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0))
+            state["posted"].append(self.rfile.read(n).decode())
+            self.send_response(201)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/eSCL/ScanJobs/1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_DELETE(self):
+            state["deleted"] += 1
+            self._send(200, b"")
+
+        def _send(self, code, body, ctype="text/plain"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{srv.server_port}", state
+    srv.shutdown()
+
+
+def test_capabilities_parsed():
+    caps = escl.parse_capabilities(CAPS)
+    assert caps.make_model == "Test MFP 3000"
+    assert set(caps.sources) == {escl.SOURCE_PLATEN, escl.SOURCE_FEEDER, escl.SOURCE_DUPLEX}
+    platen = caps.sources[escl.SOURCE_PLATEN]
+    assert platen.resolutions == [200, 300]
+    assert platen.color_modes == ["BlackAndWhite1", "Grayscale8", "RGB24"]
+    assert caps.sources[escl.SOURCE_FEEDER].resolutions == [75, 100, 150, 200, 300, 400, 600]
+    assert escl.choose_format(platen, "RGB24") == "image/jpeg"
+    assert escl.choose_format(platen, "BlackAndWhite1") == "image/jpeg"  # PNG недоступний
+    with pytest.raises(escl.ScanError):
+        escl.parse_capabilities(b"<x/>")
+
+
+def test_settings_xml_region_and_feeder():
+    caps = escl.parse_capabilities(CAPS)
+    s = escl.ScanSettings(source=escl.SOURCE_DUPLEX, color_mode="Grayscale8", dpi=200, paper="Legal")
+    xml = escl.build_settings_xml(s, caps.sources[escl.SOURCE_DUPLEX])
+    assert "<pwg:InputSource>Feeder</pwg:InputSource>" in xml and "<scan:Duplex>true</scan:Duplex>" in xml
+    assert "<pwg:Height>4200</pwg:Height>" in xml and "<scan:XResolution>200</scan:XResolution>" in xml
+    # скло обмежує область можливостями (Legal 4200 > 3507)
+    xml = escl.build_settings_xml(escl.ScanSettings(paper="Legal"), caps.sources[escl.SOURCE_PLATEN])
+    assert "<pwg:Height>3507</pwg:Height>" in xml and "Duplex" not in xml
+
+
+def test_normalize_address():
+    assert escl.normalize_address("192.168.1.5") == "http://192.168.1.5/eSCL"
+    assert escl.normalize_address("https://mfp.local:443/eSCL/") == "https://mfp.local:443/eSCL"
+    assert escl.normalize_address("10.0.0.2:8080") == "http://10.0.0.2:8080/eSCL"
+    with pytest.raises(escl.ScanError):
+        escl.normalize_address("  ")
+
+
+def test_scan_flatbed_and_adf_against_fake_mfp(fake_mfp, tmp_path):
+    addr, state = fake_mfp
+    scanner = escl.scanner_from_address(addr)
+    assert scanner.name == "Test MFP 3000"
+    caps = scanner.capabilities()
+
+    got = []
+    pages = escl.scan(scanner, escl.ScanSettings(), caps.sources[escl.SOURCE_PLATEN],
+                      on_page=lambda d, m, n: got.append(n))
+    assert len(pages) == 1 and got == [1] and state["deleted"] == 1  # скло: одна сторінка
+
+    state["served"] = 0
+    pages = escl.scan(scanner, escl.ScanSettings(source=escl.SOURCE_FEEDER),
+                      caps.sources[escl.SOURCE_FEEDER])
+    assert len(pages) == 2 and state["deleted"] == 2  # АДП: усі аркуші до 404
+    assert "<pwg:InputSource>Feeder</pwg:InputSource>" in state["posted"][-1]
+
+    out = tmp_path / "scan.pdf"
+    assemble.pages_to_pdf([(d, m, 0) for d, m in pages] + [(pages[0][0], pages[0][1], 90)], str(out))
+    with pymupdf.open(str(out)) as doc:
+        assert len(doc) == 3
+        assert round(doc[0].rect.width) == round(120 / 300 * 72)
+        assert doc[2].rect.width > doc[2].rect.height  # поворот на 90 поміняв сторони
+
+
+def test_cancel_before_first_page(fake_mfp):
+    addr, state = fake_mfp
+    scanner = escl.scanner_from_address(addr)
+    ev = threading.Event()
+    ev.set()
+    assert escl.scan(scanner, escl.ScanSettings(), scanner.capabilities().sources["Platen"],
+                     cancel_event=ev) == []
+    assert state["deleted"] == 1  # завдання знято зі сканера
+
+
+def test_widget_populates_options_and_saves(qapp, fake_mfp, tmp_path):
+    from PyQt5 import QtTest
+    from modules.pdf_scan.scan_widget import ScanWidget
+    addr, state = fake_mfp
+    w = ScanWidget()
+    w._add_scanner(escl.scanner_from_address(addr))
+    QtTest.QTest.qWait(300)
+    for _ in range(40):
+        qapp.processEvents()
+        if w.caps:
+            break
+        QtTest.QTest.qWait(50)
+    assert w.caps and w.source_combo.count() == 3 and w.btn_scan.isEnabled()
+    assert [w.dpi_combo.itemData(i) for i in range(w.dpi_combo.count())] == [200, 300]
+    assert w.dpi_combo.currentData() == 300
+    w.start_scan()
+    for _ in range(60):
+        qapp.processEvents()
+        if not w._scanning:
+            break
+        QtTest.QTest.qWait(50)
+    assert len(w.pages) == 1 and w.btn_save.isEnabled()
+    w._rotate_selected()  # без виділення - нічого не ламає
+    w.page_list.item(0).setSelected(True)
+    w._rotate_selected()
+    assert w.pages[0]["rot"] == 90
+    out = tmp_path / "w.pdf"
+    w.save_pdf(str(out))
+    with pymupdf.open(str(out)) as doc:
+        assert len(doc) == 1

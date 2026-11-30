@@ -18,6 +18,7 @@ dependencies = [
     "sentencepiece>=0.2.0,<0.3",
     "python-docx>=1.1.0",
     "python-pptx>=1.0",
+    "zeroconf>=0.154.0",
 ]
 # opencv-python-headless/numpy (потрібні для "Виправляти викривлення
 # сторінки") раніше були опційним extras "dewarp", щоб готова збірка

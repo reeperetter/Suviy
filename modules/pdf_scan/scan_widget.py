@@ -140,6 +140,19 @@ class ScanWidget(QtWidgets.QWidget):
         tools.addStretch()
         right.addLayout(tools)
 
+        if self.workspace_mode:
+            dir_row = QtWidgets.QHBoxLayout()
+            dir_row.addWidget(QtWidgets.QLabel("Тека для сканів:"))
+            self.scan_dir_label = QtWidgets.QLabel()
+            self.scan_dir_label.setWordWrap(True)
+            dir_row.addWidget(self.scan_dir_label, 1)
+            btn_dir = QtWidgets.QPushButton("Змінити…")
+            btn_dir.setObjectName("BtnSecondary")
+            btn_dir.clicked.connect(self.choose_scans_dir)
+            dir_row.addWidget(btn_dir)
+            right.addLayout(dir_row)
+            self._refresh_scan_dir_label()
+
         self.btn_save = QtWidgets.QPushButton("Зберегти як PDF…")
         self.btn_save.setObjectName("BtnPrimary")
         self.btn_save.setMinimumHeight(38)
@@ -455,13 +468,28 @@ class ScanWidget(QtWidgets.QWidget):
         app_settings().setValue("last_dir", os.path.dirname(path))
         self.status.setText(f"Збережено: {path}")
 
+    DEFAULT_SCANS_DIR = os.path.join(os.path.expanduser("~"), "Documents", "PDF Manager", "Скани")
+
     def scans_dir(self):
-        base = os.path.join(os.path.expanduser("~"), "Documents", "PDF Manager", "Скани")
+        """Тека для сканів: обрана користувачем (QSettings `scan/dir`) або типова."""
+        base = str(app_settings().value("scan/dir", "") or "") or self.DEFAULT_SCANS_DIR
         try:
             os.makedirs(base, exist_ok=True)
         except OSError:
             base = os.path.expanduser("~")
         return base
+
+    def _refresh_scan_dir_label(self):
+        if hasattr(self, "scan_dir_label"):
+            d = str(app_settings().value("scan/dir", "") or "") or self.DEFAULT_SCANS_DIR
+            self.scan_dir_label.setText(d)
+            self.scan_dir_label.setToolTip(d)
+
+    def choose_scans_dir(self):
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Тека для сканів", self.scans_dir())
+        if d:
+            app_settings().setValue("scan/dir", d)
+            self._refresh_scan_dir_label()
 
     def add_to_workspace(self):
         """Зберігає скан у теці «Документи/PDF Manager/Скани» і передає в робочий простір."""

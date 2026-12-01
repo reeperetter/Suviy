@@ -183,3 +183,18 @@ def test_widget_populates_options_and_saves(qapp, fake_mfp, tmp_path):
     w.save_pdf(str(out))
     with pymupdf.open(str(out)) as doc:
         assert len(doc) == 1
+
+
+def test_scans_dir_is_configurable(qapp, tmp_path):
+    from modules.common.settings import app_settings
+    from modules.pdf_scan.scan_widget import ScanWidget
+    w = ScanWidget(workspace_mode=True)
+    old = app_settings().value("scan/dir", "")
+    try:
+        target = tmp_path / "мої скани"
+        app_settings().setValue("scan/dir", str(target))
+        assert w.scans_dir() == str(target) and target.is_dir()
+        w._refresh_scan_dir_label()
+        assert w.scan_dir_label.text() == str(target)
+    finally:
+        app_settings().setValue("scan/dir", old)

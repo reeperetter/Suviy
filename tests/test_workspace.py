@@ -161,3 +161,15 @@ def test_rotate_action_previews_and_runs(qapp, tmp_path):
         assert [p.rotation for p in d] == [0, 180, 0, 180]
     page._select_action(None)
     assert page.preview.rotation == 0
+
+
+def test_add_folder_is_recursive(tmp_path):
+    from modules.workspace.files import WorkspaceModel
+    sub = tmp_path / "a" / "b"
+    sub.mkdir(parents=True)
+    make_pdf(tmp_path / "top.pdf", 1, "T")
+    make_pdf(sub / "deep.pdf", 1, "D")
+    (sub / "note.xyz").write_text("x")
+    m = WorkspaceModel()
+    m.add_folder(str(tmp_path))
+    assert sorted(os.path.basename(f.path) for f in m.files) == ["deep.pdf", "top.pdf"]

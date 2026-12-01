@@ -3,7 +3,6 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from modules.common.settings import app_settings
 from ui_icons import create_vector_icon
 from theme import COLORS
-from ui_tiles import TileGrid, ToolCard
 from modules.pdf_translator.ocr_widget import PDFOcrWidget
 from modules.pdf_translator.translate_widget import PDFTranslateWidget
 from modules.pdf_convert.convert_hub import ConvertHubWidget
@@ -13,6 +12,7 @@ from modules.pdf_compressor.compressor_widget import PDFBatchCompressorWidget
 from modules.pdf_merge.merge_widget import PDFMergeWidget
 from modules.pdf_split.split_widget import PDFSplitWidget
 from modules.pdf_scan.scan_widget import ScanWidget
+from modules.workspace.workspace_page import WorkspacePage
 from settings_page import SettingsPage
 
 
@@ -45,7 +45,7 @@ class ModernSidebar(QtWidgets.QFrame):
         self.btn_group = QtWidgets.QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.btn_home = self._create_nav_button("Головна", "home", 0)
+        self.btn_home = self._create_nav_button("Файли та дії", "home", 0)
         self.btn_convert = self._create_nav_button("Конвертація PDF", "convert", 1)
         self.btn_compress = self._create_nav_button("Стиснення PDF", "compress", 2)
         self.btn_merge = self._create_nav_button("Об'єднання PDF", "merge", 3)
@@ -98,52 +98,6 @@ class ModernSidebar(QtWidgets.QFrame):
         return btn
 
 
-class HomePage(QtWidgets.QWidget):
-    """Головна сторінка - вибір інструменту у вигляді карток."""
-    tool_selected = QtCore.pyqtSignal(int)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._init_ui()
-
-    def _init_ui(self):
-        outer_layout = QtWidgets.QVBoxLayout(self)
-        outer_layout.setContentsMargins(40, 40, 40, 40)
-        outer_layout.setSpacing(20)
-
-        title = QtWidgets.QLabel("PDF Manager")
-        title.setObjectName("HomeTitle")
-        outer_layout.addWidget(title)
-
-        subtitle = QtWidgets.QLabel("Оберіть інструмент, з яким хочете працювати")
-        subtitle.setObjectName("HomeSubtitle")
-        outer_layout.addWidget(subtitle)
-
-        outer_layout.addSpacing(10)
-
-        cards_info = [
-            (1, "Конвертація PDF", "Зображення, Word, Excel, PowerPoint, текст у PDF і назад.", "convert"),
-            (2, "Стиснення PDF", "Зменшення розміру одного чи пакету PDF-файлів без відчутної втрати якості.", "compress"),
-            (3, "Об'єднання PDF", "Кілька PDF в один файл у потрібному порядку, із закладками.", "merge"),
-            (4, "Розділення PDF", "Розбиття PDF на сторінки, групи сторінок, діапазони чи розділи за закладками.", "split"),
-            (5, "Обрізка PDF", "Обрізка полів для декількох PDF-файлів одразу, за рамкою, яку ви задаєте.", "crop"),
-            (6, "Поворот сторінок", "Пакетний поворот сторінок PDF-файлів на 90°/180°/270° без обрізки.", "rotate"),
-            (7, "Переклад PDF", "Переклад PDF українською, російською чи англійською зі збереженням макета.", "translate"),
-            (8, "Розпізнавання тексту PDF", "Розпізнавання тексту у відсканованих PDF: PDF з виділюваним текстом та/або DOCX/TXT.", "ocr"),
-            (9, "Сканування", "Сканування з МФП і мережевих сканерів (AirScan) у PDF: скло, автоподавач, кілька сторінок.", "scan"),
-        ]
-
-        cards = []
-        for index, tool_title, tool_desc, icon_type in cards_info:
-            card = ToolCard(tool_title, tool_desc, icon_type)
-            card.clicked.connect(lambda idx=index: self.tool_selected.emit(idx))
-            cards.append(card)
-
-        # Картки розкладаються сіткою, рівномірно заповнюють екран і
-        # перебудовуються при зміні розміру вікна.
-        outer_layout.addWidget(TileGrid(cards, min_tile_width=300), 1)
-
-
 class MainHubWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -174,7 +128,7 @@ class MainHubWindow(QtWidgets.QMainWindow):
     # ------------------------------------------------ гарячі клавіші --
     SHORTCUTS = [
         ("Ctrl+O", "Додати файли в поточному інструменті"),
-        ("Ctrl+0 … Ctrl+9", "Перейти до розділу (0 - Головна, 9 - Сканування)"),
+        ("Ctrl+0 … Ctrl+9", "Перейти до розділу (0 - Файли та дії, 9 - Сканування)"),
         ("Ctrl+,", "Налаштування"),
         ("Ctrl+Q", "Вийти"),
     ]
@@ -238,10 +192,9 @@ class MainHubWindow(QtWidgets.QMainWindow):
         self.scan_widget = ScanWidget()
         self.settings_page = SettingsPage(self.SHORTCUTS)
 
-        self.home_page = HomePage()
-        self.home_page.tool_selected.connect(self.go_to_module)
+        self.workspace_page = WorkspacePage()
 
-        self.stack.addWidget(self.home_page)
+        self.stack.addWidget(self.workspace_page)
         self.stack.addWidget(self.convert_widget)
         self.stack.addWidget(self.compressor_widget)
         self.stack.addWidget(self.merge_widget)

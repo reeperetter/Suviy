@@ -1,0 +1,419 @@
+"""Робочий простір: файли зліва, перегляд і дії справа.
+
+Філософія: спочатку обираємо файли (або скануємо), потім застосовуємо до них
+будь-яку дію. Результат - нові файли поруч з оригіналами, вони самі
+з'являються в списку, тож наступну дію можна застосувати відразу.
+"""
+import os
+import threading
+
+import pymupdf
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+from modules.common.crashlog import logger
+from modules.common.settings import app_settings
+from modules.workspace import actions as actions_mod
+from modules.workspace.files import ALL_EXT, WorkspaceModel
+from modules.workspace.preview import PagePreview
+
+FILTER = "Підтримувані файли (" + " ".join("*" + e for e in sorted(ALL_EXT)) + ");;Усі файли (*)"
+
+
+def human_size(n):
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if n < 1024 or unit == "ГБ":
+            return f"{n:.0f} {unit}" if unit == "Б" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+class _Bridge(QtCore.QObject):
+    log = QtCore.pyqtSignal(str)
+    progress = QtCore.pyqtSignal(int, int)
+    done = QtCore.pyqtSignal(object, str)   # [paths], помилка
+
+
+class _FileList(QtWidgets.QListWidget):
+    files_dropped = QtCore.pyqtSignal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.setIconSize(QtCore.QSize(40, 54))
+        self.setSpacing(2)
+
+    def dragEnterEvent(self, e):
+        e.acceptProposedAction() if e.mimeData().hasUrls() else super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        e.acceptProposedAction() if e.mimeData().hasUrls() else super().dragMoveEvent(e)
+
+    def dropEvent(self, e):
+        if e.mimeData().hasUrls():
+            self.files_dropped.emit([u.toLocalFile() for u in e.mimeData().urls()])
+            e.acceptProposedAction()
+        else:
+            super().dropEvent(e)
+
+
+def _thumb(wf):
+    """Мініатюра першої сторінки / зображення (None - стандартна іконка)."""
+    try:
+        if wf.is_pdf and not wf.error:
+            with pymupdf.open(wf.path) as doc:
+                page = doc[0]
+                z = 54 / page.rect.height
+                p = page.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
+                img = QtGui.QImage(p.samples, p.width, p.height, p.stride, QtGui.QImage.Format_RGB888)
+                return QtGui.QPixmap.fromImage(img.copy())
+        if wf.kind == "image":
+            pm = QtGui.QPixmap(wf.path)
+            if not pm.isNull():
+                return pm.scaled(40, 54, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+    except Exception:
+        pass
+    return None
+
+
+class WorkspacePage(QtWidgets.QWidget):
+    def __init__(self, actions=None, parent=None):
+        super().__init__(parent)
+        self.model = WorkspaceModel(self)
+        self.actions = actions or actions_mod.default_actions()
+        self.current = None
+        self._running = False
+        self._cancel = threading.Event()
+        self._bridge = _Bridge(self)
+        self._bridge.log.connect(self._on_log)
+        self._bridge.progress.connect(self._on_progress)
+        self._bridge.done.connect(self._on_done)
+        self._thumbs = {}
+        self._build()
+        self.model.changed.connect(self._refresh_list)
+        self._update_actions()
+
+    # --------------------------------------------------------------- UI --
+    def _build(self):
+        root = QtWidgets.QHBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        split = QtWidgets.QSplitter()
+        root.addWidget(split)
+
+        # --- ліва панель: файли
+        left = QtWidgets.QWidget()
+        ll = QtWidgets.QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 8, 0)
+        title = QtWidgets.QLabel("Файли")
+        title.setObjectName("HomeTitle")
+        ll.addWidget(title)
+        row = QtWidgets.QHBoxLayout()
+        for text, slot, name in (("Додати файли…", self.add_files_dialog, "BtnPrimary"),
+                                 ("Додати теку…", self.add_folder_dialog, "BtnSecondary"),
+                                 ("Сканувати…", self.open_scan, "BtnSecondary")):
+            b = QtWidgets.QPushButton(text)
+            b.setObjectName(name)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        ll.addLayout(row)
+        self.list = _FileList()
+        self.list.files_dropped.connect(self.add_paths)
+        self.list.itemSelectionChanged.connect(self._selection_changed)
+        ll.addWidget(self.list, 1)
+        tools = QtWidgets.QHBoxLayout()
+        for text, slot, name in (("↑", lambda: self._move(-1), "BtnSecondary"),
+                                 ("↓", lambda: self._move(1), "BtnSecondary"),
+                                 ("Прибрати", self._remove_selected, "BtnDanger"),
+                                 ("Очистити", self.model.clear, "BtnDanger")):
+            b = QtWidgets.QPushButton(text)
+            b.setObjectName(name)
+            b.clicked.connect(slot)
+            tools.addWidget(b)
+        ll.addLayout(tools)
+        self.summary = QtWidgets.QLabel("")
+        self.summary.setObjectName("MutedLabel")
+        ll.addWidget(self.summary)
+        split.addWidget(left)
+
+        # --- права панель: перегляд + дії
+        right = QtWidgets.QWidget()
+        rl = QtWidgets.QVBoxLayout(right)
+        rl.setContentsMargins(8, 0, 0, 0)
+        self.preview = PagePreview()
+        rl.addWidget(self.preview, 1)
+
+        self.actions_box = QtWidgets.QGroupBox("Дія")
+        al = QtWidgets.QVBoxLayout(self.actions_box)
+        self.action_group = QtWidgets.QButtonGroup(self)
+        self.action_group.setExclusive(True)
+        self.action_buttons = {}
+        groups = {}
+        for a in self.actions:
+            groups.setdefault(a.group, []).append(a)
+        for gname, items in groups.items():
+            r = QtWidgets.QHBoxLayout()
+            lab = QtWidgets.QLabel(gname + ":")
+            lab.setObjectName("MutedLabel")
+            lab.setMinimumWidth(70)
+            r.addWidget(lab)
+            for a in items:
+                b = QtWidgets.QPushButton(a.title)
+                b.setCheckable(True)
+                b.setObjectName("BtnSecondary")
+                self.action_group.addButton(b)
+                self.action_buttons[a.id] = b
+                b.clicked.connect(lambda _=False, act=a: self._select_action(act))
+                r.addWidget(b)
+            r.addStretch()
+            al.addLayout(r)
+        self.hint = QtWidgets.QLabel("")
+        self.hint.setObjectName("MutedLabel")
+        self.hint.setWordWrap(True)
+        al.addWidget(self.hint)
+        self.options_holder = QtWidgets.QVBoxLayout()
+        al.addLayout(self.options_holder)
+        # куди зберігати
+        outrow = QtWidgets.QHBoxLayout()
+        outrow.addWidget(QtWidgets.QLabel("Результат:"))
+        self.out_label = QtWidgets.QLabel("")
+        self.out_label.setObjectName("MutedLabel")
+        outrow.addWidget(self.out_label, 1)
+        b1 = QtWidgets.QPushButton("Змінити…")
+        b1.setObjectName("BtnSecondary")
+        b1.clicked.connect(self._choose_out_dir)
+        b2 = QtWidgets.QPushButton("Поруч з оригіналом")
+        b2.setObjectName("BtnSecondary")
+        b2.clicked.connect(lambda: self._set_out_dir(""))
+        outrow.addWidget(b1)
+        outrow.addWidget(b2)
+        al.addLayout(outrow)
+        run = QtWidgets.QHBoxLayout()
+        self.btn_run = QtWidgets.QPushButton("Виконати")
+        self.btn_run.setObjectName("BtnPrimary")
+        self.btn_run.setMinimumHeight(36)
+        self.btn_run.clicked.connect(self.run_action)
+        self.btn_cancel = QtWidgets.QPushButton("Скасувати")
+        self.btn_cancel.setObjectName("BtnDanger")
+        self.btn_cancel.setVisible(False)
+        self.btn_cancel.clicked.connect(self._cancel.set)
+        run.addWidget(self.btn_run, 1)
+        run.addWidget(self.btn_cancel)
+        al.addLayout(run)
+        self.progress = QtWidgets.QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setMaximumHeight(8)
+        al.addWidget(self.progress)
+        self.status = QtWidgets.QLabel("")
+        self.status.setWordWrap(True)
+        al.addWidget(self.status)
+        rl.addWidget(self.actions_box)
+        split.addWidget(right)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([380, 760])
+        self._set_out_dir(app_settings().value("workspace/out_dir", "") or "", save=False)
+
+    # ----------------------------------------------------------- файли --
+    def add_files_dialog(self):
+        start = app_settings().value("last_dir", os.path.expanduser("~"))
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Додати файли", str(start), FILTER)
+        if paths:
+            app_settings().setValue("last_dir", os.path.dirname(paths[0]))
+            self.add_paths(paths)
+
+    def add_folder_dialog(self):
+        start = app_settings().value("last_dir", os.path.expanduser("~"))
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Додати теку", str(start))
+        if d:
+            app_settings().setValue("last_dir", d)
+            self.add_paths([os.path.join(r, n) for r, _d, ns in os.walk(d) for n in sorted(ns)])
+
+    def append_files(self, paths):  # сумісність зі «Швидкими діями» хаба (Ctrl+O)
+        self.add_paths(paths)
+
+    def add_paths(self, paths, origin="added", note=""):
+        added = self.model.add_paths(paths, origin, note)
+        if len(added) < len([p for p in paths if os.path.isfile(p)]):
+            self.status.setText("Частину файлів пропущено: дублікати або непідтримуваний тип.")
+        return added
+
+    def open_scan(self):
+        from modules.pdf_scan.scan_widget import ScanWidget
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("Сканування")
+        dlg.resize(1100, 720)
+        lay = QtWidgets.QVBoxLayout(dlg)
+        w = ScanWidget(workspace_mode=True)
+        lay.addWidget(w)
+
+        def got(path):
+            added = self.add_paths([path], origin="scan")
+            if added:
+                self._select_rows([self.model.files.index(added[0])])
+            dlg.accept()
+        w.pdf_ready.connect(got)
+        dlg.exec_()
+
+    def _refresh_list(self):
+        keep = {self.model.files[r].path for r in self._selected_rows() if r < len(self.model.files)}
+        self.list.blockSignals(True)
+        self.list.clear()
+        total = 0
+        for wf in self.model.files:
+            total += wf.size
+            info = [human_size(wf.size)]
+            if wf.is_pdf:
+                info.insert(0, f"{wf.pages} стор.")
+            if wf.origin == "scan":
+                info.append("скан")
+            elif wf.origin == "result":
+                info.append("результат" + (f": {wf.note}" if wf.note else ""))
+            if wf.error:
+                info.append(wf.error)
+            item = QtWidgets.QListWidgetItem(f"{wf.name}\n{' · '.join(info)}")
+            item.setToolTip(wf.path)
+            th = self._thumbs.get(wf.path)
+            if th is None:
+                th = _thumb(wf)
+                self._thumbs[wf.path] = th or QtGui.QPixmap()
+            if th is not None and not th.isNull():
+                item.setIcon(QtGui.QIcon(th))
+            self.list.addItem(item)
+            if wf.path in keep:
+                item.setSelected(True)
+        self.list.blockSignals(False)
+        n = len(self.model.files)
+        self.summary.setText(f"Файлів: {n} · {human_size(total)}" if n else
+                             "Перетягніть файли сюди, додайте кнопкою або скануйте.")
+        self._selection_changed()
+
+    def _selected_rows(self):
+        return sorted(self.list.row(i) for i in self.list.selectedItems())
+
+    def _select_rows(self, rows):
+        self.list.clearSelection()
+        for r in rows:
+            if 0 <= r < self.list.count():
+                self.list.item(r).setSelected(True)
+
+    def _target_files(self):
+        """Вибрані файли, а якщо нічого не вибрано - усі."""
+        rows = self._selected_rows()
+        return [self.model.files[r] for r in rows] if rows else list(self.model.files)
+
+    def _selection_changed(self):
+        rows = self._selected_rows()
+        self.preview.show_file(self.model.files[rows[-1]] if rows else None)
+        self._update_actions()
+
+    def _move(self, delta):
+        rows = self.model.move(self._selected_rows(), delta)
+        self._select_rows(rows)
+
+    def _remove_selected(self):
+        self.model.remove(self._selected_rows())
+
+    # ------------------------------------------------------------ дії --
+    def _update_actions(self):
+        files = self._target_files()
+        for a in self.actions:
+            b = self.action_buttons[a.id]
+            reason = a.accepts(files)
+            b.setEnabled(reason is None and not self._running)
+            b.setToolTip(a.hint if reason is None else reason)
+        cur = self.current
+        if cur is not None and not self.action_buttons[cur.id].isEnabled():
+            self._select_action(None)
+        self.btn_run.setEnabled(self.current is not None and not self._running)
+
+    def _select_action(self, action):
+        while self.options_holder.count():
+            w = self.options_holder.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        self.current = action
+        if action is None:
+            for b in self.action_buttons.values():
+                b.setChecked(False) if b.isChecked() else None
+            self.action_group.setExclusive(False)
+            for b in self.action_buttons.values():
+                b.setChecked(False)
+            self.action_group.setExclusive(True)
+            self.hint.setText("")
+        else:
+            self.hint.setText(action.hint)
+            w = action.build_options(self)
+            if w is not None:
+                self.options_holder.addWidget(w)
+        self.btn_run.setEnabled(action is not None and not self._running)
+
+    def _set_out_dir(self, path, save=True):
+        self.out_dir = path
+        self.out_label.setText(path or "поруч з оригіналом (нові файли з суфіксом)")
+        if save:
+            app_settings().setValue("workspace/out_dir", path)
+
+    def _choose_out_dir(self):
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Куди зберігати результати", self.out_dir or os.path.expanduser("~"))
+        if d:
+            self._set_out_dir(d)
+
+    def run_action(self):
+        if self._running or self.current is None:
+            return
+        files = self._target_files()
+        reason = self.current.accepts(files)
+        if reason:
+            QtWidgets.QMessageBox.warning(self, "Дія недоступна", reason)
+            return
+        try:
+            options = self.current.options()
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "Параметри", str(e))
+            return
+        ctx = actions_mod.RunContext(
+            files=files, options=options, out_dir=self.out_dir,
+            log=self._bridge.log.emit, progress=self._bridge.progress.emit, cancel=self._cancel)
+        action = self.current
+        self._cancel.clear()
+        self._running = True
+        self._action_name = action.title
+        self.status.setText("")
+        self.progress.setRange(0, 0)
+        self.btn_run.setVisible(False)
+        self.btn_cancel.setVisible(True)
+        self.actions_box.setEnabled(True)
+        for b in self.action_buttons.values():
+            b.setEnabled(False)
+
+        def work():
+            try:
+                outs = action.run(ctx)
+                self._bridge.done.emit(outs or [], "")
+            except Exception as e:
+                logger.exception("Дія %s", action.id)
+                self._bridge.done.emit([], str(e))
+        threading.Thread(target=work, daemon=True, name=f"action-{action.id}").start()
+
+    def _on_log(self, msg):
+        self.status.setText((self.status.text() + "\n" + msg).strip())
+
+    def _on_progress(self, i, n):
+        self.progress.setRange(0, max(n, 1))
+        self.progress.setValue(i)
+
+    def _on_done(self, outs, error):
+        self._running = False
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.btn_run.setVisible(True)
+        self.btn_cancel.setVisible(False)
+        if error:
+            QtWidgets.QMessageBox.warning(self, self._action_name, error)
+            self._on_log(f"[ПОМИЛКА] {error}")
+        added = self.add_paths(outs, origin="result", note=self._action_name.lower()) if outs else []
+        if added:
+            self._select_rows([self.model.files.index(f) for f in added if f in self.model.files])
+            self._on_log(f"Готово: нових файлів {len(added)} — вони вибрані в списку.")
+        elif not error:
+            self._on_log("Готово (нових файлів немає).")
+        self._update_actions()

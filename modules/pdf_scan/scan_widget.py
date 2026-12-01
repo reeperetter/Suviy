@@ -25,8 +25,11 @@ class _Bridge(QtCore.QObject):
 
 
 class ScanWidget(QtWidgets.QWidget):
-    def __init__(self, parent=None):
+    pdf_ready = QtCore.pyqtSignal(str)   # у режимі робочого простору
+
+    def __init__(self, parent=None, workspace_mode=False):
         super().__init__(parent)
+        self.workspace_mode = workspace_mode
         self.scanners = []
         self.caps = None
         self.pages = []            # [{"data","mime","rot"}]
@@ -143,6 +146,14 @@ class ScanWidget(QtWidgets.QWidget):
         self.btn_save.setEnabled(False)
         self.btn_save.clicked.connect(self.save_pdf)
         right.addWidget(self.btn_save)
+        if self.workspace_mode:
+            self.btn_save.setObjectName("BtnSecondary")
+            self.btn_to_ws = QtWidgets.QPushButton("Додати до файлів і закрити")
+            self.btn_to_ws.setObjectName("BtnPrimary")
+            self.btn_to_ws.setMinimumHeight(38)
+            self.btn_to_ws.setEnabled(False)
+            self.btn_to_ws.clicked.connect(self.add_to_workspace)
+            right.addWidget(self.btn_to_ws)
 
     # ---------------------------------------------------- пошук/можливості --
     def _set_busy(self, busy):
@@ -385,6 +396,8 @@ class ScanWidget(QtWidgets.QWidget):
             if 0 <= r < self.page_list.count():
                 self.page_list.item(r).setSelected(True)
         self.btn_save.setEnabled(bool(self.pages))
+        if getattr(self, "btn_to_ws", None):
+            self.btn_to_ws.setEnabled(bool(self.pages))
 
     def _selected_rows(self):
         return sorted(self.page_list.row(i) for i in self.page_list.selectedItems())
@@ -441,3 +454,20 @@ class ScanWidget(QtWidgets.QWidget):
             return
         app_settings().setValue("last_dir", os.path.dirname(path))
         self.status.setText(f"Збережено: {path}")
+
+    def scans_dir(self):
+        base = os.path.join(os.path.expanduser("~"), "Documents", "PDF Manager", "Скани")
+        try:
+            os.makedirs(base, exist_ok=True)
+        except OSError:
+            base = os.path.expanduser("~")
+        return base
+
+    def add_to_workspace(self):
+        """Зберігає скан у теці «Документи/PDF Manager/Скани» і передає в робочий простір."""
+        if not self.pages:
+            return
+        path = os.path.join(self.scans_dir(), datetime.now().strftime("Скан_%Y%m%d_%H%M%S.pdf"))
+        self.save_pdf(path)
+        if os.path.isfile(path):
+            self.pdf_ready.emit(path)

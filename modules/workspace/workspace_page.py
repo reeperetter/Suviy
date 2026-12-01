@@ -326,11 +326,17 @@ class WorkspacePage(QtWidgets.QWidget):
         self.btn_run.setEnabled(self.current is not None and not self._running)
 
     def _select_action(self, action):
+        if action is not None and action is self.current:
+            return  # повторний клік по вже вибраній дії нічого не скидає
         while self.options_holder.count():
             w = self.options_holder.takeAt(0).widget()
             if w:
                 w.deleteLater()
+        if self.current is not None:
+            self.current.detach_preview(self.preview)
         self.current = action
+        if action is not None:
+            action.attach_preview(self.preview)
         if action is None:
             for b in self.action_buttons.values():
                 b.setChecked(False) if b.isChecked() else None

@@ -3,15 +3,6 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from modules.common.settings import app_settings
 from ui_icons import create_vector_icon
 from theme import COLORS
-from modules.pdf_translator.ocr_widget import PDFOcrWidget
-from modules.pdf_translator.translate_widget import PDFTranslateWidget
-from modules.pdf_convert.convert_hub import ConvertHubWidget
-from modules.pdf_cropper.cropper_widget import PDFBatchCropperWidget
-from modules.pdf_rotator.rotator_widget import PDFBatchRotatorWidget
-from modules.pdf_compressor.compressor_widget import PDFBatchCompressorWidget
-from modules.pdf_merge.merge_widget import PDFMergeWidget
-from modules.pdf_split.split_widget import PDFSplitWidget
-from modules.pdf_scan.scan_widget import ScanWidget
 from modules.workspace.workspace_page import WorkspacePage
 from settings_page import SettingsPage
 
@@ -46,30 +37,11 @@ class ModernSidebar(QtWidgets.QFrame):
         self.btn_group.setExclusive(True)
 
         self.btn_home = self._create_nav_button("Файли та дії", "home", 0)
-        self.btn_convert = self._create_nav_button("Конвертація PDF", "convert", 1)
-        self.btn_compress = self._create_nav_button("Стиснення PDF", "compress", 2)
-        self.btn_merge = self._create_nav_button("Об'єднання PDF", "merge", 3)
-        self.btn_split = self._create_nav_button("Розділення PDF", "split", 4)
-        self.btn_crop = self._create_nav_button("Обрізка PDF", "crop", 5)
-        self.btn_rotate = self._create_nav_button("Поворот сторінок", "rotate", 6)
-        self.btn_translate = self._create_nav_button("Переклад PDF", "translate", 7)
-        self.btn_ocr = self._create_nav_button("Розпізнавання тексту PDF", "ocr", 8)
-        self.btn_scan = self._create_nav_button("Сканування", "scan", 9)
-
         layout.addWidget(self.btn_home)
-        layout.addWidget(self.btn_convert)
-        layout.addWidget(self.btn_compress)
-        layout.addWidget(self.btn_merge)
-        layout.addWidget(self.btn_split)
-        layout.addWidget(self.btn_crop)
-        layout.addWidget(self.btn_rotate)
-        layout.addWidget(self.btn_translate)
-        layout.addWidget(self.btn_ocr)
-        layout.addWidget(self.btn_scan)
 
         layout.addStretch()
 
-        self.btn_settings = self._create_nav_button("Налаштування", "settings", 10)
+        self.btn_settings = self._create_nav_button("Налаштування", "settings", 1)
         layout.addWidget(self.btn_settings)
 
         version_label = QtWidgets.QLabel("reeperetter")
@@ -127,8 +99,10 @@ class MainHubWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------ гарячі клавіші --
     SHORTCUTS = [
-        ("Ctrl+O", "Додати файли в поточному інструменті"),
-        ("Ctrl+0 … Ctrl+9", "Перейти до розділу (0 - Файли та дії, 9 - Сканування)"),
+        ("Ctrl+O", "Додати файли до списку"),
+        ("Ctrl+0", "Файли та дії"),
+        ("Ctrl+1 … Ctrl+8", "Вибрати дію: стиснути, об'єднати, розділити, повернути, "
+                            "обрізати, конвертувати, розпізнати, перекласти"),
         ("Ctrl+,", "Налаштування"),
         ("Ctrl+Q", "Вийти"),
     ]
@@ -144,27 +118,18 @@ class MainHubWindow(QtWidgets.QMainWindow):
 
         add("Ctrl+O", self._shortcut_add_files)
         add("Ctrl+Q", self.close)
-        add("Ctrl+,", lambda: self.go_to_module(10))
-        for i in range(0, 10):
-            add(f"Ctrl+{i}", lambda i=i: self.go_to_module(i))
+        add("Ctrl+,", lambda: self.go_to_module(1))
+        add("Ctrl+0", lambda: self.go_to_module(0))
+        for i in range(1, 9):
+            add(f"Ctrl+{i}", lambda i=i: self._shortcut_action(i - 1))
 
-    def _active_tool(self):
-        widget = self.stack.currentWidget()
-        getter = getattr(widget, "current_tool", None)
-        return getter() if callable(getter) else widget
+    def _shortcut_action(self, index):
+        self.go_to_module(0)
+        self.workspace_page.select_action_index(index)
 
     def _shortcut_add_files(self):
-        tool = self._active_tool()
-        # Порядок важливий: *_dialog відкриває вибір файлів; add_files() без
-        # аргументів теж відкриває його, а add_files(paths) вимагає список.
-        for name in ("add_files_dialog", "add_images", "add_files"):
-            fn = getattr(tool, name, None)
-            if callable(fn):
-                try:
-                    fn()
-                except TypeError:
-                    continue
-                return
+        self.go_to_module(0)
+        self.workspace_page.add_files_dialog()
 
     def _init_ui(self):
         central_widget = QtWidgets.QWidget()
@@ -181,43 +146,17 @@ class MainHubWindow(QtWidgets.QMainWindow):
         self.stack = QtWidgets.QStackedWidget()
         self.stack.setObjectName("ContentArea")
 
-        self.ocr_widget = PDFOcrWidget()
-        self.translate_widget = PDFTranslateWidget()
-        self.convert_widget = ConvertHubWidget()
-        self.cropper_widget = PDFBatchCropperWidget()
-        self.rotator_widget = PDFBatchRotatorWidget()
-        self.compressor_widget = PDFBatchCompressorWidget()
-        self.merge_widget = PDFMergeWidget()
-        self.split_widget = PDFSplitWidget()
-        self.scan_widget = ScanWidget()
-        self.settings_page = SettingsPage(self.SHORTCUTS)
-
         self.workspace_page = WorkspacePage()
-
+        self.settings_page = SettingsPage(self.SHORTCUTS)
         self.stack.addWidget(self.workspace_page)
-        self.stack.addWidget(self.convert_widget)
-        self.stack.addWidget(self.compressor_widget)
-        self.stack.addWidget(self.merge_widget)
-        self.stack.addWidget(self.split_widget)
-        self.stack.addWidget(self.cropper_widget)
-        self.stack.addWidget(self.rotator_widget)
-        self.stack.addWidget(self.translate_widget)
-        self.stack.addWidget(self.ocr_widget)
-        self.stack.addWidget(self.scan_widget)
         self.stack.addWidget(self.settings_page)
 
         main_layout.addWidget(self.stack, stretch=1)
 
     def switch_module(self, index):
-        # Повторний клік на "Конвертація" у бічній панелі повертає до
-        # каталогу конвертацій (так само, як "Головна" - на головну).
-        if index == 1 and self.stack.currentIndex() == 1:
-            self.convert_widget.show_home()
         self.stack.setCurrentIndex(index)
 
     def go_to_module(self, index):
-        """Викликається при кліку на картку на головній сторінці:
-        перемикає вміст і синхронізує вигляд бічної панелі."""
+        """Перемикає вміст і синхронізує вигляд бічної панелі."""
         self.stack.setCurrentIndex(index)
         self.sidebar.set_checked_index(index)
-

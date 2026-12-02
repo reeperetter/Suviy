@@ -338,7 +338,9 @@ class WorkspacePage(QtWidgets.QWidget):
 
     def _select_action(self, action):
         if action is not None and action is self.current:
-            return  # повторний клік по вже вибраній дії нічого не скидає
+            # повторний клік по вже вибраній дії нічого не скидає (і не знімає позначку)
+            self.action_buttons[action.id].setChecked(True)
+            return
         while self.options_holder.count():
             w = self.options_holder.takeAt(0).widget()
             if w:
@@ -364,6 +366,14 @@ class WorkspacePage(QtWidgets.QWidget):
             if hasattr(action, "refresh"):
                 action.refresh(self._target_files())
         self.btn_run.setEnabled(action is not None and not self._running)
+
+    def select_action_index(self, index):
+        """Вибір дії за номером (швидкі клавіші Ctrl+1…8)."""
+        if 0 <= index < len(self.actions):
+            action = self.actions[index]
+            if self.action_buttons[action.id].isEnabled():
+                self.action_buttons[action.id].setChecked(True)
+                self._select_action(action)
 
     def _set_out_dir(self, path, save=True):
         self.out_dir = path

@@ -382,3 +382,72 @@ def test_crop_frame_survives_zoom(qapp, tmp_path):
     assert pv.crop_frame() == before      # рамка в частках не залежить від масштабу
     # у режимі обрізки ліва кнопка малює рамку, а не пересуває
     assert not pv.view._wants_pan(type("E", (), {"button": lambda s: QtCore.Qt.LeftButton})())
+
+
+def _wide_xlsx(path, cols=40, rows=30):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for r in range(1, rows + 1):
+        for c in range(1, cols + 1):
+            ws.cell(r, c, f"R{r}C{c}-довге значення")
+    wb.save(str(path))
+    return str(path)
+
+
+def test_xlsx_to_pdf_fit_and_orientation(tmp_path):
+    import shutil
+    import pytest
+    from modules.pdf_convert import converters as cv
+    if not shutil.which("soffice") and not shutil.which("libreoffice"):
+        pytest.skip("LibreOffice недоступний")
+    src = _wide_xlsx(tmp_path / "wide.xlsx")
+
+    def pages(**kw):
+        out = str(tmp_path / f"o_{'_'.join(map(str, kw.values()))}.pdf")
+        cv.office_to_pdf(src, out, **kw)
+        with pymupdf.open(out) as d:
+            return len(d), d[0].rect
+
+    n_none, _ = pages(fit="none", orientation="auto")
+    n_width, rect_p = pages(fit="width", orientation="portrait")
+    n_page, _ = pages(fit="page", orientation="landscape")
+    n_land, rect_l = pages(fit="width", orientation="landscape")
+    assert n_none > 3                                  # без вписування розриває по стовпцях
+    assert n_width < n_none and n_page == 1            # по ширині - лише вниз; на сторінку - одна
+    assert rect_p.height > rect_p.width and rect_l.width > rect_l.height
+    # вписування по ширині: усі 40 стовпців на кожній сторінці
+    out = str(tmp_path / "chk.pdf")
+    cv.office_to_pdf(src, out, fit="width")
+    with pymupdf.open(out) as d:
+        assert all("C40" in p.get_text() for p in d if p.get_text().strip() and "R1C1" in p.get_text())
+
+
+def test_page_setup_patch_keeps_other_parts(tmp_path):
+    import zipfile
+    from modules.pdf_convert import converters as cv
+    src = _wide_xlsx(tmp_path / "a.xlsx", 3, 3)
+    dst = cv.spreadsheet_page_setup(src, str(tmp_path / "b.xlsx"), "page", "landscape")
+    with zipfile.ZipFile(src) as a, zipfile.ZipFile(dst) as b:
+        assert sorted(a.namelist()) == sorted(b.namelist())
+        xml = b.read("xl/worksheets/sheet1.xml").decode()
+    assert 'fitToPage="1"' in xml and 'orientation="landscape"' in xml
+    assert 'fitToWidth="1"' in xml and 'fitToHeight="1"' in xml
+
+
+def test_convert_action_shows_sheet_options_and_handles_csv(qapp, tmp_path):
+    import shutil
+    import pytest
+    if not shutil.which("soffice") and not shutil.which("libreoffice"):
+        pytest.skip("LibreOffice недоступний")
+    csv = tmp_path / "t.csv"
+    csv.write_text("\n".join(",".join(f"v{r}_{c}" for c in range(40)) for r in range(10)), encoding="utf-8")
+    page = _page_with_convert(qapp, tmp_path, [str(csv)])
+    act = page.current
+    assert not act.fit_combo.isHidden() and not act.orient_combo.isHidden()
+    act.fit_combo.setCurrentIndex(act.fit_combo.findData("page"))
+    act.orient_combo.setCurrentIndex(act.orient_combo.findData("landscape"))
+    assert act.options()["fit"] == "page" and act.options()["orientation"] == "landscape"
+    run_action(qapp, page, "convert")
+    with pymupdf.open(str(tmp_path / "t.pdf")) as d:
+        assert len(d) == 1 and d[0].rect.width > d[0].rect.height

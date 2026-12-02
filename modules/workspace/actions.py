@@ -420,11 +420,22 @@ class ConvertAction(Action):
         self.dpi_combo.setCurrentIndex(2)
         self.combine = QtWidgets.QCheckBox("Усі зображення в один PDF (порядок зі списку)")
         self.combine.setChecked(True)
+        self.fit_combo = QtWidgets.QComboBox()
+        for key, text in (("width", "Вписати по ширині (рекомендовано)"), ("height", "Вписати по висоті"),
+                          ("page", "Вписати на одну сторінку"), ("none", "Як у файлі (може різати по стовпцях)")):
+            self.fit_combo.addItem(text, key)
+        self.orient_combo = QtWidgets.QComboBox()
+        for key, text in (("auto", "Як у файлі"), ("portrait", "Книжкова"), ("landscape", "Альбомна")):
+            self.orient_combo.addItem(text, key)
         self.target_combo.currentIndexChanged.connect(self._sync_visibility)
         lay.addRow("Конвертувати в:", self.target_combo)
         self.dpi_label = QtWidgets.QLabel("Якість (DPI):")
         lay.addRow(self.dpi_label, self.dpi_combo)
         lay.addRow("", self.combine)
+        self.fit_label = QtWidgets.QLabel("Таблиця на сторінці:")
+        self.orient_label = QtWidgets.QLabel("Орієнтація сторінки:")
+        lay.addRow(self.fit_label, self.fit_combo)
+        lay.addRow(self.orient_label, self.orient_combo)
         self._form = lay
         self._files = []
         return w
@@ -451,16 +462,20 @@ class ConvertAction(Action):
         many_images = t == "pdf" and sum(f.kind == KIND_IMAGE for f in self._files) > 1 \
             and all(f.kind == KIND_IMAGE for f in self._files)
         self.combine.setVisible(many_images)
+        sheets = t == "pdf" and any(os.path.splitext(f.path)[1].lower() in cv.SHEET_EXT for f in self._files)
+        for w in (self.fit_label, self.fit_combo, self.orient_label, self.orient_combo):
+            w.setVisible(sheets)
 
     def options(self):
         t = self.target_combo.currentData()
         if not t:
             raise ValueError("Немає доступного формату для вибраних файлів.")
         return {"target": t, "dpi": self.dpi_combo.currentData(),
-                "combine": not self.combine.isHidden() and self.combine.isChecked()}
+                "combine": not self.combine.isHidden() and self.combine.isChecked(),
+                "fit": self.fit_combo.currentData(), "orientation": self.orient_combo.currentData()}
 
     @staticmethod
-    def convert_one(f, target, out, dpi):
+    def convert_one(f, target, out, dpi, fit="width", orientation="auto"):
         """Одна конвертація; повертає список створених файлів."""
         if target == "pdf":
             ext = os.path.splitext(f.path)[1].lower()
@@ -469,7 +484,7 @@ class ConvertAction(Action):
                 return [out]
             if f.kind == KIND_TEXT and ext in (".txt", ".md"):
                 return cv.txt_to_pdf(f.path, out)
-            return cv.office_to_pdf(f.path, out)
+            return cv.office_to_pdf(f.path, out, fit=fit, orientation=orientation)
         if target == "docx":
             return cv.pdf_to_docx(f.path, out)
         if target == "xlsx":
@@ -504,7 +519,8 @@ class ConvertAction(Action):
                     out = os.path.join(folder, os.path.splitext(f.name)[0])
                 else:
                     out = ctx.out_path(f.path, "", ext)
-                made = self.convert_one(f, target, out, dpi)
+                made = self.convert_one(f, target, out, dpi, ctx.options.get("fit", "width"),
+                                        ctx.options.get("orientation", "auto"))
                 ctx.log(f"{f.name}: створено {len(made)} файл(ів)"
                         + (f" → {os.path.basename(made[0])}" if len(made) == 1 else ""))
                 outs.extend(made)

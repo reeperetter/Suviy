@@ -126,7 +126,7 @@ def _office_via_ms(src, out_path, kind):
             + (proc.stderr or proc.stdout or "").strip()[-300:])
 
 
-def _office_via_libreoffice(src, out_path):
+def _office_via_libreoffice(src, out_path, fmt="pdf"):
     soffice = find_soffice()
     with tempfile.TemporaryDirectory() as tmp:
         profile = os.path.join(tmp, "profile")
@@ -135,7 +135,7 @@ def _office_via_libreoffice(src, out_path):
         # Окремий профіль - щоб не конфліктувати з уже відкритим LibreOffice.
         profile_url = "file:///" + profile.replace("\\", "/").lstrip("/")
         cmd = [soffice, f"-env:UserInstallation={profile_url}", "--headless",
-               "--convert-to", "pdf", "--outdir", outdir, src]
+               "--convert-to", fmt, "--outdir", outdir, src]
         kwargs = {}
         if os.name == "nt":
             kwargs["creationflags"] = 0x08000000  # без чорного вікна консолі
@@ -144,29 +144,116 @@ def _office_via_libreoffice(src, out_path):
                                   timeout=300, **kwargs)
         except subprocess.TimeoutExpired:
             raise RuntimeError("LibreOffice не відповів за 5 хвилин.")
-        produced = glob.glob(os.path.join(outdir, "*.pdf"))
+        produced = glob.glob(os.path.join(outdir, "*." + fmt))
         if not produced:
             msg = (proc.stderr or proc.stdout or "").strip()[-300:]
             raise RuntimeError(f"LibreOffice не зміг конвертувати файл. {msg}")
         shutil.move(produced[0], out_path)
 
 
-def office_to_pdf(src, out_path, **_):
+SHEET_EXT = (".xlsx", ".xlsm", ".xls", ".ods", ".csv")
+FIT_MODES = ("width", "height", "page", "none")
+ORIENTATIONS = ("auto", "portrait", "landscape")
+_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+# Порядок дочірніх елементів аркуша за специфікацією (потрібен для вставки pageSetup).
+_SHEET_ORDER = ("sheetPr", "dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData",
+                "sheetCalcPr", "sheetProtection", "protectedRanges", "scenarios", "autoFilter",
+                "sortState", "dataConsolidate", "customSheetViews", "mergeCells", "phoneticPr",
+                "conditionalFormatting", "dataValidations", "hyperlinks", "printOptions",
+                "pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks",
+                "customProperties", "cellWatches", "ignoredErrors", "smartTags", "drawing",
+                "legacyDrawing", "legacyDrawingHF", "drawingHF", "picture", "oleObjects",
+                "controls", "webPublishItems", "tableParts", "extLst")
+
+
+def _patch_sheet_xml(data, fit, orientation):
+    """Задає в XML аркуша вписування у сторінку та орієнтацію. Працюємо з самим
+    XML, а не через openpyxl, щоб не втратити діаграми й зображення."""
+    from lxml import etree
+    root = etree.fromstring(data)
+    q = lambda tag: f"{{{_NS_MAIN}}}{tag}"
+
+    def child(tag):
+        el = root.find(q(tag))
+        if el is not None:
+            return el
+        el = etree.Element(q(tag))
+        pos = _SHEET_ORDER.index(tag)
+        idx = 0
+        for i, c in enumerate(root):
+            name = etree.QName(c).localname
+            if name in _SHEET_ORDER and _SHEET_ORDER.index(name) < pos:
+                idx = i + 1
+        root.insert(idx, el)
+        return el
+
+    if fit != "none":
+        sp = child("sheetPr")
+        psp = sp.find(q("pageSetUpPr"))
+        if psp is None:
+            psp = etree.SubElement(sp, q("pageSetUpPr"))
+        psp.set("fitToPage", "1")
+    ps = child("pageSetup") if (fit != "none" or orientation != "auto") else None
+    if ps is not None:
+        if fit != "none":
+            ps.attrib.pop("scale", None)
+            ps.set("fitToWidth", "0" if fit == "height" else "1")
+            ps.set("fitToHeight", "0" if fit == "width" else "1")
+        if orientation != "auto":
+            ps.set("orientation", orientation)
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
+def spreadsheet_page_setup(src, dst, fit="width", orientation="auto"):
+    """Копія .xlsx з налаштуванням друку: fit = width|height|page|none,
+    orientation = auto|portrait|landscape (auto - як у файлі)."""
+    import zipfile
+    if fit not in FIT_MODES or orientation not in ORIENTATIONS:
+        raise ValueError("Невідомий режим вписування або орієнтації.")
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename.startswith("xl/worksheets/") and item.filename.endswith(".xml") \
+                    and "/_rels/" not in item.filename:
+                data = _patch_sheet_xml(data, fit, orientation)
+            zout.writestr(item, data)
+    return dst
+
+
+def _spreadsheet_to_xlsx(src, tmp):
+    """.xlsx/.xlsm беремо як є; .xls/.ods/.csv спершу перетворюємо через LibreOffice."""
+    ext = os.path.splitext(src)[1].lower()
+    if ext in (".xlsx", ".xlsm"):
+        return src
+    if not find_soffice():
+        raise RuntimeError("Для вписування на сторінку цього типу таблиць потрібен LibreOffice.\n"
+                           + OFFICE_HINT)
+    out = os.path.join(tmp, "sheet.xlsx")
+    _office_via_libreoffice(src, out, fmt="xlsx")
+    return out
+
+
+def office_to_pdf(src, out_path, fit="width", orientation="auto", **_):
     """Word/Excel/PowerPoint -> PDF. Порядок: Microsoft Office (якщо є на
-    Windows) -> LibreOffice. Якщо перший варіант не вдався, а LibreOffice є,
-    пробуємо його."""
-    kind = _EXT_TO_MS.get(os.path.splitext(src)[1].lower())
-    errors = []
-    if kind and _ms_office_available(kind):
-        try:
-            _office_via_ms(src, out_path, kind)
+    Windows) -> LibreOffice. Для таблиць fit (width|height|page|none) і
+    orientation (auto|portrait|landscape) керують розбиттям на сторінки."""
+    with tempfile.TemporaryDirectory() as tmp:
+        if os.path.splitext(src)[1].lower() in SHEET_EXT and (fit != "none" or orientation != "auto"):
+            patched = os.path.join(tmp, "fit.xlsx")
+            spreadsheet_page_setup(_spreadsheet_to_xlsx(src, tmp), patched, fit, orientation)
+            src = patched
+        kind = _EXT_TO_MS.get(os.path.splitext(src)[1].lower())
+        errors = []
+        if kind and _ms_office_available(kind):
+            try:
+                _office_via_ms(src, out_path, kind)
+                return [out_path]
+            except RuntimeError as e:
+                errors.append(str(e))
+        if find_soffice():
+            _office_via_libreoffice(src, out_path)
             return [out_path]
-        except RuntimeError as e:
-            errors.append(str(e))
-    if find_soffice():
-        _office_via_libreoffice(src, out_path)
-        return [out_path]
-    raise RuntimeError(("\n".join(errors) + "\n" if errors else "") + OFFICE_HINT)
+        raise RuntimeError(("\n".join(errors) + "\n" if errors else "") + OFFICE_HINT)
 
 
 # ----------------------------------------------------------------- PDF -> --

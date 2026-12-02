@@ -1,8 +1,28 @@
 """Попередній перегляд вибраного файлу (PDF - посторінково, зображення)."""
+import atexit
+import os
+import shutil
+import tempfile
+import threading
+
 import pymupdf
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from modules.workspace.files import KIND_IMAGE
+from modules.common.crashlog import logger
+from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_TEXT
+
+
+class _ConvertBridge(QtCore.QObject):
+    done = QtCore.pyqtSignal(object, str, str)   # ключ кешу, шлях PDF або "", помилка
+
+
+def convert_for_preview(path, out_pdf):
+    """Тимчасова PDF-копія документа для показу (Word/Excel/PowerPoint/текст)."""
+    from modules.pdf_convert import converters as cv
+    if os.path.splitext(path)[1].lower() in (".txt", ".md"):
+        cv.txt_to_pdf(path, out_pdf)
+    else:
+        cv.office_to_pdf(path, out_pdf, fit="width")
 
 
 class _PageLabel(QtWidgets.QLabel):
@@ -199,8 +219,14 @@ class PagePreview(QtWidgets.QWidget):
         self.page = 0
         self._doc = None
         self.rotation = 0
+        self._note = ""
         self.fit = True              # підганяти сторінку під вікно
         self.scale = 1.0             # пікселів на одиницю сторінки (pt для PDF)
+        self._cache = {}             # (шлях, mtime, розмір) -> PDF-копія для перегляду
+        self._cache_dir = None
+        self._pending = set()
+        self._bridge = _ConvertBridge(self)
+        self._bridge.done.connect(self._on_converted)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
@@ -340,11 +366,67 @@ class PagePreview(QtWidgets.QWidget):
         self._close_doc()
         self.wf, self.page = wf, 0
         self.fit = True
+        self._note = ""
         if wf is not None and wf.is_pdf and not wf.error:
             try:
                 self._doc = pymupdf.open(wf.path)
             except Exception:
                 self._doc = None
+        elif wf is not None and wf.kind in (KIND_OFFICE, KIND_TEXT) and not wf.error:
+            self._open_converted(wf)
+        self._render()
+
+    # --- перегляд документів Office/тексту через PDF-копію ---------------------
+    @staticmethod
+    def _key(wf):
+        try:
+            st = os.stat(wf.path)
+            return (wf.path, st.st_mtime_ns, st.st_size)
+        except OSError:
+            return (wf.path, 0, 0)
+
+    def _open_converted(self, wf):
+        key = self._key(wf)
+        pdf = self._cache.get(key)
+        if pdf and os.path.isfile(pdf):
+            try:
+                self._doc = pymupdf.open(pdf)
+                return
+            except Exception:
+                self._cache.pop(key, None)
+        self._note = "Готую перегляд…\n(документ перетворюється на PDF)"
+        if key in self._pending:
+            return
+        if self._cache_dir is None:
+            self._cache_dir = tempfile.mkdtemp(prefix="pdfm_preview_")
+            atexit.register(shutil.rmtree, self._cache_dir, True)
+        out = os.path.join(self._cache_dir, f"{len(self._cache) + len(self._pending)}.pdf")
+        self._pending.add(key)
+
+        def work():
+            try:
+                convert_for_preview(wf.path, out)
+                self._bridge.done.emit(key, out, "")
+            except Exception as e:
+                logger.warning("Перегляд %s: %s", wf.path, e)
+                self._bridge.done.emit(key, "", str(e).strip().splitlines()[-1] if str(e).strip() else "помилка")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_converted(self, key, pdf, error):
+        self._pending.discard(key)
+        if pdf:
+            self._cache[key] = pdf
+        if self.wf is None or key != self._key(self.wf):
+            return                      # користувач уже вибрав інший файл
+        if pdf:
+            self._close_doc()
+            try:
+                self._doc = pymupdf.open(pdf)
+            except Exception as e:
+                error = str(e)
+        if self._doc is None:
+            self._note = f"Не вдалося підготувати перегляд.\n{error}"[:300]
         self._render()
 
     def goto(self, n):
@@ -381,7 +463,7 @@ class PagePreview(QtWidgets.QWidget):
         bw, bh = self._base_size()
         if not (bw and bh):
             self._update_nav()
-            return self._show_text(wf.error or "Для цього типу файлів попередній\nперегляд недоступний.")
+            return self._show_text(wf.error or self._note or "Для цього типу файлів попередній\nперегляд недоступний.")
         box = self.scroll.viewport().size()
         if self.fit:
             fit = min(max(box.width() - 8, 100) / bw, max(box.height() - 8, 100) / bh)

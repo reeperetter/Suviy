@@ -451,3 +451,57 @@ def test_convert_action_shows_sheet_options_and_handles_csv(qapp, tmp_path):
     run_action(qapp, page, "convert")
     with pymupdf.open(str(tmp_path / "t.pdf")) as d:
         assert len(d) == 1 and d[0].rect.width > d[0].rect.height
+
+
+def _wait_until(qapp, cond, timeout=60):
+    import time
+    t = time.time()
+    while not cond():
+        qapp.processEvents()
+        time.sleep(0.02)
+        assert time.time() - t < timeout, "не дочекалися"
+
+
+def test_preview_shows_xlsx_docx_pptx_and_text(qapp, tmp_path):
+    import shutil
+    import pytest
+    if not shutil.which("soffice") and not shutil.which("libreoffice"):
+        pytest.skip("LibreOffice недоступний")
+    import docx
+    import pptx
+    from modules.workspace.files import probe
+    from modules.workspace.preview import PagePreview
+
+    xlsx = _wide_xlsx(tmp_path / "t.xlsx", 5, 5)
+    d = docx.Document()
+    d.add_paragraph("Привіт, DOCX preview")
+    d.save(str(tmp_path / "t.docx"))
+    pr = pptx.Presentation()
+    s = pr.slides.add_slide(pr.slide_layouts[5])
+    s.shapes.title.text = "Slide preview"
+    pr.save(str(tmp_path / "t.pptx"))
+    (tmp_path / "t.txt").write_text("plain text preview", encoding="utf-8")
+
+    pv = PagePreview()
+    pv.resize(600, 400)
+    pv.show()
+    for name, needle in (("t.xlsx", "R1C1"), ("t.docx", "DOCX"), ("t.pptx", "Slide"), ("t.txt", "plain")):
+        pv.show_file(probe(str(tmp_path / name)))
+        assert "Готую" in pv.view.text()              # поки йде перетворення - повідомлення
+        _wait_until(qapp, lambda: pv._doc is not None)
+        assert needle in pv._doc[0].get_text(), name
+        assert pv.view.pixmap() is not None and not pv.view.pixmap().isNull()
+    # повторний показ - з кешу, без нового перетворення
+    n = len(pv._cache)
+    pv.show_file(probe(str(tmp_path / "t.xlsx")))
+    assert pv._doc is not None and len(pv._cache) == n and not pv._pending
+
+
+def test_preview_ignores_stale_conversion(qapp, tmp_path):
+    from modules.workspace.files import probe
+    from modules.workspace.preview import PagePreview
+    pv = PagePreview()
+    pv.show_file(probe(make_pdf(tmp_path / "p.pdf", 1, "Hi")))
+    stale = (str(tmp_path / "other.xlsx"), 0, 0)
+    pv._on_converted(stale, str(tmp_path / "p.pdf"), "")
+    assert pv.wf.path.endswith("p.pdf") and pv._doc is not None

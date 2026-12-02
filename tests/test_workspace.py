@@ -325,3 +325,60 @@ def test_translate_requires_a_language(qapp, tmp_path):
     act.extra = []
     with pytest.raises(ValueError):
         act.options()
+
+
+def _shown_preview(qapp, tmp_path):
+    from PyQt5 import QtCore
+    from modules.workspace.files import probe
+    from modules.workspace.preview import PagePreview
+    pv = PagePreview()
+    pv.resize(700, 500)
+    pv.show()
+    pv.show_file(probe(make_pdf(tmp_path / "z.pdf", 2, "Zoom")))
+    for _ in range(5):
+        qapp.processEvents()
+    QtCore.QThread.msleep(20)
+    qapp.processEvents()
+    return pv
+
+
+def test_preview_zoom_fit_and_pan(qapp, tmp_path):
+    pv = _shown_preview(qapp, tmp_path)
+    assert pv.fit
+    fit_scale = pv.scale
+    vp = pv.scroll.viewport().size()
+    assert pv.view.width() <= vp.width() and pv.view.height() <= vp.height()   # цілком у вікні
+
+    pv.zoom_by(2.0)
+    assert not pv.fit and abs(pv.scale - fit_scale * 2) < 1e-6
+    assert pv.view.width() > vp.width() or pv.view.height() > vp.height()
+    assert pv.zoom_label.text().endswith("%")
+
+    # пересування: рух миші зміщує смуги прокрутки
+    hs, vs = pv.scroll.horizontalScrollBar(), pv.scroll.verticalScrollBar()
+    hs.setValue(0)
+    vs.setValue(0)
+    pv._pan(-30, -40)
+    assert hs.value() > 0 or vs.value() > 0
+
+    pv.actual_size()
+    assert abs(pv.scale - pv.PDF_UNIT) < 1e-6 and pv.zoom_label.text() == "100%"
+    pv.toggle_fit()                      # з не-fit повертає «по вікну»
+    assert pv.fit
+    pv.zoom_by(100)                      # межі масштабу
+    assert pv.scale <= pv.MAX_SCALE
+    pv.zoom_by(1e-6)
+    assert pv.scale >= pv.MIN_SCALE
+
+
+def test_crop_frame_survives_zoom(qapp, tmp_path):
+    from PyQt5 import QtCore
+    pv = _shown_preview(qapp, tmp_path)
+    pv.set_crop_mode(True)
+    pv.view.set_frame(QtCore.QRectF(0.1, 0.2, 0.5, 0.4))
+    before = pv.crop_frame()
+    pv.zoom_by(1.5)
+    pv.fit_to_window()
+    assert pv.crop_frame() == before      # рамка в частках не залежить від масштабу
+    # у режимі обрізки ліва кнопка малює рамку, а не пересуває
+    assert not pv.view._wants_pan(type("E", (), {"button": lambda s: QtCore.Qt.LeftButton})())

@@ -76,6 +76,8 @@ def _thumb(wf):
 
 
 class WorkspacePage(QtWidgets.QWidget):
+    settings_requested = QtCore.pyqtSignal()
+
     def __init__(self, actions=None, parent=None):
         super().__init__(parent)
         self.model = WorkspaceModel(self)
@@ -95,18 +97,29 @@ class WorkspacePage(QtWidgets.QWidget):
 
     # --------------------------------------------------------------- UI --
     def _build(self):
-        root = QtWidgets.QHBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(16, 10, 16, 14)
+        outer.setSpacing(8)
+        top = QtWidgets.QHBoxLayout()
+        title = QtWidgets.QLabel("PDF Manager")
+        title.setObjectName("HomeTitle")
+        top.addWidget(title)
+        top.addStretch()
+        self.btn_settings = QtWidgets.QPushButton("⚙  Налаштування")
+        self.btn_settings.setObjectName("BtnSecondary")
+        self.btn_settings.setToolTip("Налаштування (Ctrl+,)")
+        self.btn_settings.clicked.connect(self.settings_requested.emit)
+        top.addWidget(self.btn_settings)
+        outer.addLayout(top)
         split = QtWidgets.QSplitter()
-        root.addWidget(split)
+        split.setChildrenCollapsible(False)
+        outer.addWidget(split, 1)
 
         # --- ліва панель: файли
         left = QtWidgets.QWidget()
         ll = QtWidgets.QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 8, 0)
-        title = QtWidgets.QLabel("Файли")
-        title.setObjectName("HomeTitle")
-        ll.addWidget(title)
+        left.setMinimumWidth(350)
         row = QtWidgets.QHBoxLayout()
         for text, slot, name in (("Додати файли…", self.add_files_dialog, "BtnPrimary"),
                                  ("Додати теку…", self.add_folder_dialog, "BtnSecondary"),
@@ -135,37 +148,36 @@ class WorkspacePage(QtWidgets.QWidget):
         ll.addWidget(self.summary)
         split.addWidget(left)
 
-        # --- права панель: перегляд + дії
-        right = QtWidgets.QWidget()
-        rl = QtWidgets.QVBoxLayout(right)
-        rl.setContentsMargins(8, 0, 0, 0)
+        # --- права панель: великий перегляд зверху, дії знизу (розмір змінюється тягнучи)
+        right = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        right.setChildrenCollapsible(False)
         self.preview = PagePreview()
-        rl.addWidget(self.preview, 1)
+        self.preview.setMinimumHeight(260)
+        right.addWidget(self.preview)
 
         self.actions_box = QtWidgets.QGroupBox("Дія")
         al = QtWidgets.QVBoxLayout(self.actions_box)
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(8)
         self.action_group = QtWidgets.QButtonGroup(self)
         self.action_group.setExclusive(True)
         self.action_buttons = {}
-        groups = {}
-        for a in self.actions:
-            groups.setdefault(a.group, []).append(a)
-        for gname, items in groups.items():
-            r = QtWidgets.QHBoxLayout()
-            lab = QtWidgets.QLabel(gname + ":")
-            lab.setObjectName("MutedLabel")
-            lab.setMinimumWidth(70)
-            r.addWidget(lab)
-            for a in items:
-                b = QtWidgets.QPushButton(a.title)
-                b.setCheckable(True)
-                b.setObjectName("BtnSecondary")
-                self.action_group.addButton(b)
-                self.action_buttons[a.id] = b
-                b.clicked.connect(lambda _=False, act=a: self._select_action(act))
-                r.addWidget(b)
-            r.addStretch()
-            al.addLayout(r)
+        cols = 4
+        for i, a in enumerate(self.actions):
+            b = QtWidgets.QPushButton(a.title)
+            b.setCheckable(True)
+            b.setObjectName("BtnSecondary")
+            b.setMinimumHeight(36)
+            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            if i < 8:
+                b.setToolTip(f"{a.title} (Ctrl+{i + 1})")
+            self.action_group.addButton(b)
+            self.action_buttons[a.id] = b
+            b.clicked.connect(lambda _=False, act=a: self._select_action(act))
+            grid.addWidget(b, i // cols, i % cols)
+        for c in range(cols):
+            grid.setColumnStretch(c, 1)
+        al.addLayout(grid)
         self.hint = QtWidgets.QLabel("")
         self.hint.setObjectName("MutedLabel")
         self.hint.setWordWrap(True)
@@ -206,11 +218,19 @@ class WorkspacePage(QtWidgets.QWidget):
         self.status = QtWidgets.QLabel("")
         self.status.setWordWrap(True)
         al.addWidget(self.status)
-        rl.addWidget(self.actions_box)
+        # нижня панель прокручується, щоб перегляд завжди лишався великим
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setWidget(self.actions_box)
+        right.addWidget(scroll)
+        right.setStretchFactor(0, 1)
+        right.setStretchFactor(1, 0)
+        right.setSizes([620, 300])
         split.addWidget(right)
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
-        split.setSizes([380, 760])
+        split.setSizes([350, 1000])
         self._set_out_dir(app_settings().value("workspace/out_dir", "") or "", save=False)
 
     # ----------------------------------------------------------- файли --

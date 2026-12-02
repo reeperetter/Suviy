@@ -28,6 +28,8 @@ def _open_dir(path):
 
 
 class SettingsPage(QtWidgets.QWidget):
+    back_requested = QtCore.pyqtSignal()
+
     def __init__(self, shortcuts=(), parent=None):
         super().__init__(parent)
         self._shortcuts = list(shortcuts)
@@ -54,9 +56,17 @@ class SettingsPage(QtWidgets.QWidget):
         outer.setContentsMargins(40, 40, 40, 40)
         outer.setSpacing(16)
 
+        head = QtWidgets.QHBoxLayout()
+        self.btn_back = QtWidgets.QPushButton("←  Назад")
+        self.btn_back.setObjectName("BtnSecondary")
+        self.btn_back.setToolTip("Повернутися до файлів і дій (Esc)")
+        self.btn_back.clicked.connect(self.back_requested.emit)
+        head.addWidget(self.btn_back)
         title = QtWidgets.QLabel("Налаштування")
         title.setObjectName("HomeTitle")
-        outer.addWidget(title)
+        head.addWidget(title)
+        head.addStretch()
+        outer.addLayout(head)
         subtitle = QtWidgets.QLabel("Розпізнавання, мовні моделі та гарячі клавіші")
         subtitle.setObjectName("HomeSubtitle")
         outer.addWidget(subtitle)

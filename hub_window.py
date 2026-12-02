@@ -1,73 +1,8 @@
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.settings import app_settings
-from ui_icons import create_vector_icon
-from theme import COLORS
 from modules.workspace.workspace_page import WorkspacePage
 from settings_page import SettingsPage
-
-
-class ModernSidebar(QtWidgets.QFrame):
-    module_changed = QtCore.pyqtSignal(int)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedWidth(270)
-        self.setObjectName("Sidebar")
-        self._init_ui()
-
-    def _init_ui(self):
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(12, 20, 12, 20)
-        layout.setSpacing(10)
-
-        logo_label = QtWidgets.QLabel("PDF Manager")
-        logo_label.setObjectName("SidebarTitle")
-        logo_label.setAlignment(QtCore.Qt.AlignCenter)
-        layout.addWidget(logo_label)
-
-        sub_logo = QtWidgets.QLabel("Універсальний інструментарій")
-        sub_logo.setObjectName("SidebarSubtitle")
-        sub_logo.setAlignment(QtCore.Qt.AlignCenter)
-        layout.addWidget(sub_logo)
-
-        layout.addSpacing(25)
-
-        self.btn_group = QtWidgets.QButtonGroup(self)
-        self.btn_group.setExclusive(True)
-
-        self.btn_home = self._create_nav_button("Файли та дії", "home", 0)
-        layout.addWidget(self.btn_home)
-
-        layout.addStretch()
-
-        self.btn_settings = self._create_nav_button("Налаштування", "settings", 1)
-        layout.addWidget(self.btn_settings)
-
-        version_label = QtWidgets.QLabel("reeperetter")
-        version_label.setObjectName("VersionLabel")
-        version_label.setAlignment(QtCore.Qt.AlignCenter)
-        layout.addWidget(version_label)
-
-        self.btn_home.setChecked(True)
-
-    def set_checked_index(self, index):
-        """Дозволяє зовнішньому коду (наприклад, картці на головній сторінці)
-        візуально позначити відповідну кнопку в бічній панелі як активну."""
-        btn = self.btn_group.button(index)
-        if btn:
-            btn.setChecked(True)
-
-    def _create_nav_button(self, text, icon_type, index):
-        btn = QtWidgets.QPushButton(text)
-        btn.setIcon(create_vector_icon(icon_type, COLORS["text_heading"]))
-        btn.setIconSize(QtCore.QSize(20, 20))
-        btn.setCheckable(True)
-        btn.setCursor(QtCore.Qt.PointingHandCursor)
-        btn.setObjectName("NavButton")
-        self.btn_group.addButton(btn, index)
-        btn.clicked.connect(lambda: self.module_changed.emit(index))
-        return btn
 
 
 class MainHubWindow(QtWidgets.QMainWindow):
@@ -100,10 +35,11 @@ class MainHubWindow(QtWidgets.QMainWindow):
     # ------------------------------------------------ гарячі клавіші --
     SHORTCUTS = [
         ("Ctrl+O", "Додати файли до списку"),
-        ("Ctrl+0", "Файли та дії"),
+        ("Ctrl+0", "Файли та дії (повернутися з налаштувань)"),
         ("Ctrl+1 … Ctrl+8", "Вибрати дію: стиснути, об'єднати, розділити, повернути, "
                             "обрізати, конвертувати, розпізнати, перекласти"),
         ("Ctrl+,", "Налаштування"),
+        ("Esc", "Назад з налаштувань"),
         ("Ctrl+Q", "Вийти"),
     ]
 
@@ -120,8 +56,13 @@ class MainHubWindow(QtWidgets.QMainWindow):
         add("Ctrl+Q", self.close)
         add("Ctrl+,", lambda: self.go_to_module(1))
         add("Ctrl+0", lambda: self.go_to_module(0))
+        add("Esc", self._escape)
         for i in range(1, 9):
             add(f"Ctrl+{i}", lambda i=i: self._shortcut_action(i - 1))
+
+    def _escape(self):
+        if self.stack.currentIndex() == 1:
+            self.go_to_module(0)
 
     def _shortcut_action(self, index):
         self.go_to_module(0)
@@ -132,31 +73,19 @@ class MainHubWindow(QtWidgets.QMainWindow):
         self.workspace_page.add_files_dialog()
 
     def _init_ui(self):
-        central_widget = QtWidgets.QWidget()
-        self.setCentralWidget(central_widget)
-
-        main_layout = QtWidgets.QHBoxLayout(central_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-
-        self.sidebar = ModernSidebar()
-        self.sidebar.module_changed.connect(self.switch_module)
-        main_layout.addWidget(self.sidebar)
-
         self.stack = QtWidgets.QStackedWidget()
         self.stack.setObjectName("ContentArea")
+        self.setCentralWidget(self.stack)
 
         self.workspace_page = WorkspacePage()
         self.settings_page = SettingsPage(self.SHORTCUTS)
         self.stack.addWidget(self.workspace_page)
         self.stack.addWidget(self.settings_page)
-
-        main_layout.addWidget(self.stack, stretch=1)
-
-    def switch_module(self, index):
-        self.stack.setCurrentIndex(index)
+        self.workspace_page.settings_requested.connect(lambda: self.go_to_module(1))
+        self.settings_page.back_requested.connect(lambda: self.go_to_module(0))
 
     def go_to_module(self, index):
-        """Перемикає вміст і синхронізує вигляд бічної панелі."""
+        """0 - файли та дії, 1 - налаштування."""
         self.stack.setCurrentIndex(index)
-        self.sidebar.set_checked_index(index)
+        if index == 1:
+            self.settings_page.refresh()

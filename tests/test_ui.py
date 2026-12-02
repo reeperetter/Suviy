@@ -28,7 +28,14 @@ def test_shortcuts_select_actions_and_open_file_dialog(qapp, make_pdf, monkeypat
     w = hub_window.MainHubWindow()
     # Активація вікна в offscreen недоступна - викликаємо сам шорткат.
     w.shortcuts["Ctrl+,"].activated.emit()
-    assert w.stack.currentIndex() == 1 and w.sidebar.btn_group.checkedId() == 1
+    assert w.stack.currentIndex() == 1
+    w.shortcuts["Esc"].activated.emit()            # Esc - назад з налаштувань
+    assert w.stack.currentIndex() == 0
+    w.workspace_page.btn_settings.click()
+    assert w.stack.currentIndex() == 1
+    w.settings_page.btn_back.click()
+    assert w.stack.currentIndex() == 0
+    w.go_to_module(1)
     w.shortcuts["Ctrl+0"].activated.emit()
     assert w.stack.currentIndex() == 0
 
@@ -64,7 +71,7 @@ def test_settings_page_workers_and_model_state(qapp, monkeypatch, tmp_path):
     app_settings().setValue("ocr/workers", 0)
     w = hub_window.MainHubWindow()
     page = w.settings_page
-    assert w.stack.count() == 2 and w.sidebar.btn_settings.text() == "Налаштування"
+    assert w.stack.count() == 2 and w.workspace_page.btn_settings.text().endswith("Налаштування")
 
     # кількість потоків: збереження і використання в OCR
     page.workers_combo.setCurrentIndex(page.workers_combo.findData(3))

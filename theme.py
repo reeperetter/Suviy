@@ -238,6 +238,14 @@ STYLESHEET = f"""
     QPushButton#BtnSecondary:hover {{
         background-color: {COLORS['secondary_hover']};
     }}
+    QPushButton#BtnSecondary:checked {{
+        background-color: {COLORS['accent']};
+        border: 2px solid {COLORS['accent_dark']};
+    }}
+    QPushButton#BtnSecondary:disabled {{
+        background-color: {COLORS['secondary_border']};
+        color: {COLORS['input_bg']};
+    }}
 
     /* ---- Поля вводу / списки / таблиці ---- */
     QListWidget, QGraphicsView, QLineEdit, QComboBox, QTextEdit,

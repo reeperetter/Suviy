@@ -9,6 +9,8 @@ class _PageLabel(QtWidgets.QLabel):
     """Показує сторінку; у режимі обрізки дозволяє малювати/рухати/змінювати
     рамку. Рамка зберігається в частках розміру сторінки (0..1)."""
     frame_changed = QtCore.pyqtSignal(object)
+    panned = QtCore.pyqtSignal(int, int)        # зсув у пікселях (dx, dy)
+    double_clicked = QtCore.pyqtSignal()
     HANDLE = 8
 
     def __init__(self, parent=None):
@@ -16,10 +18,12 @@ class _PageLabel(QtWidgets.QLabel):
         self.crop_enabled = False
         self.frame = None        # QRectF у частках
         self._drag = None        # (режим, початкова точка, початкова рамка)
+        self._pan_last = None    # глобальна позиція під час пересування
+        self.setMouseTracking(True)
 
     def set_crop_enabled(self, on):
         self.crop_enabled = on
-        self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.ArrowCursor)
+        self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.OpenHandCursor)
         self.update()
 
     def set_frame(self, frame, emit=True):
@@ -87,7 +91,26 @@ class _PageLabel(QtWidgets.QLabel):
             return mode
         return "move" if fr.contains(pos) else None
 
+    def _wants_pan(self, e):
+        """Пересувати: середня/права кнопка завжди, ліва - коли не малюємо рамку."""
+        b = e.button()
+        return b in (QtCore.Qt.MiddleButton, QtCore.Qt.RightButton) or \
+            (b == QtCore.Qt.LeftButton and not self.crop_enabled)
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == QtCore.Qt.LeftButton and not self.crop_enabled:
+            self.double_clicked.emit()
+        else:
+            super().mouseDoubleClickEvent(e)
+
+    def contextMenuEvent(self, e):
+        e.accept()  # права кнопка призначена для пересування, меню не потрібне
+
     def mousePressEvent(self, e):
+        if self._wants_pan(e) and not self._pix_rect().isEmpty():
+            self._pan_last = e.globalPos()
+            self.setCursor(QtCore.Qt.ClosedHandCursor)
+            return
         if not self.crop_enabled or e.button() != QtCore.Qt.LeftButton or self._pix_rect().isEmpty():
             return super().mousePressEvent(e)
         pos = QtCore.QPointF(e.pos())
@@ -100,6 +123,11 @@ class _PageLabel(QtWidgets.QLabel):
             self._drag = (mode, self._to_frac(pos), QtCore.QRectF(self.frame))
 
     def mouseMoveEvent(self, e):
+        if self._pan_last is not None:
+            d = e.globalPos() - self._pan_last
+            self._pan_last = e.globalPos()
+            self.panned.emit(d.x(), d.y())
+            return
         if not self.crop_enabled:
             return super().mouseMoveEvent(e)
         pos = QtCore.QPointF(e.pos())
@@ -134,6 +162,10 @@ class _PageLabel(QtWidgets.QLabel):
         self.update()
 
     def mouseReleaseEvent(self, e):
+        if self._pan_last is not None:
+            self._pan_last = None
+            self.setCursor(QtCore.Qt.CrossCursor if self.crop_enabled else QtCore.Qt.OpenHandCursor)
+            return
         if self._drag is None:
             return super().mouseReleaseEvent(e)
         self._drag = None
@@ -144,40 +176,75 @@ class _PageLabel(QtWidgets.QLabel):
         self.frame_changed.emit(self.frame_tuple())
 
 
+class _Scroll(QtWidgets.QScrollArea):
+    """Колесо миші масштабує (як у переглядачах PDF); пересування - перетягуванням."""
+    zoom_requested = QtCore.pyqtSignal(int, QtCore.QPoint)   # delta, позиція у viewport
+
+    def wheelEvent(self, e):
+        delta = e.angleDelta().y()
+        if delta:
+            self.zoom_requested.emit(delta, self.viewport().mapFrom(self, e.pos()))
+        e.accept()
+
+
 class PagePreview(QtWidgets.QWidget):
     page_changed = QtCore.pyqtSignal(int)
+    MIN_SCALE, MAX_SCALE = 0.1, 8.0
+    MAX_PIXELS = 16_000_000          # обмеження пам'яті при великому збільшенні
+    PDF_UNIT = 96 / 72               # «100%» = розмір на екрані при 96 dpi
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.wf = None
         self.page = 0
         self._doc = None
+        self.rotation = 0
+        self.fit = True              # підганяти сторінку під вікно
+        self.scale = 1.0             # пікселів на одиницю сторінки (pt для PDF)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.rotation = 0
+        lay.setSpacing(6)
         self.view = _PageLabel("Виберіть файл у списку,\nщоб побачити його сторінки.")
         self.view.setAlignment(QtCore.Qt.AlignCenter)
         self.view.setObjectName("MutedLabel")
-        self.scroll = QtWidgets.QScrollArea()
-        self.scroll.setWidgetResizable(True)
+        self.view.panned.connect(self._pan)
+        self.view.double_clicked.connect(self.toggle_fit)
+        self.scroll = _Scroll()
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setAlignment(QtCore.Qt.AlignCenter)
         self.scroll.setWidget(self.view)
+        self.scroll.zoom_requested.connect(self._wheel_zoom)
         lay.addWidget(self.scroll, 1)
-        nav = QtWidgets.QHBoxLayout()
-        self.btn_prev = QtWidgets.QPushButton("◀")
-        self.btn_next = QtWidgets.QPushButton("▶")
-        for b in (self.btn_prev, self.btn_next):
+
+        bar = QtWidgets.QHBoxLayout()
+        bar.setSpacing(6)
+
+        def small(text, tip, slot, width=36):
+            b = QtWidgets.QPushButton(text)
             b.setObjectName("BtnSecondary")
-            b.setFixedWidth(44)
+            b.setToolTip(tip)
+            b.setFixedWidth(width)
+            b.clicked.connect(slot)
+            return b
+
+        self.btn_out = small("−", "Зменшити (колесо миші)", lambda: self.zoom_by(1 / 1.25))
+        self.zoom_label = QtWidgets.QLabel("")
+        self.zoom_label.setMinimumWidth(48)
+        self.zoom_label.setAlignment(QtCore.Qt.AlignCenter)
+        self.btn_in = small("+", "Збільшити (колесо миші)", lambda: self.zoom_by(1.25))
+        self.btn_fit = small("По вікну", "Показати сторінку цілком (подвійний клік)", self.fit_to_window, 84)
+        self.btn_100 = small("100%", "Реальний розмір", self.actual_size, 56)
+        self.btn_prev = small("◀", "Попередня сторінка", lambda: self.goto(self.page - 1), 44)
+        self.btn_next = small("▶", "Наступна сторінка", lambda: self.goto(self.page + 1), 44)
         self.label = QtWidgets.QLabel("")
         self.label.setAlignment(QtCore.Qt.AlignCenter)
-        self.btn_prev.clicked.connect(lambda: self.goto(self.page - 1))
-        self.btn_next.clicked.connect(lambda: self.goto(self.page + 1))
-        nav.addStretch()
-        nav.addWidget(self.btn_prev)
-        nav.addWidget(self.label)
-        nav.addWidget(self.btn_next)
-        nav.addStretch()
-        lay.addLayout(nav)
+        self.label.setMinimumWidth(90)
+        for w in (self.btn_out, self.zoom_label, self.btn_in, self.btn_fit, self.btn_100):
+            bar.addWidget(w)
+        bar.addStretch()
+        for w in (self.btn_prev, self.label, self.btn_next):
+            bar.addWidget(w)
+        lay.addLayout(bar)
         self._update_nav()
 
     # --- інструменти поверх перегляду -----------------------------------
@@ -197,6 +264,70 @@ class PagePreview(QtWidgets.QWidget):
     def clear_crop(self):
         self.view.set_frame(None)
 
+    # --- масштаб і пересування ------------------------------------------
+    def _unit(self):
+        return self.PDF_UNIT if self._doc is not None else 1.0
+
+    def _base_size(self):
+        """Розмір сторінки (з урахуванням повороту перегляду) в одиницях сторінки."""
+        w = h = 0.0
+        if self._doc is not None:
+            r = self._doc[self.page].rect
+            w, h = r.width, r.height
+        elif self.wf is not None and self.wf.kind == KIND_IMAGE:
+            pm = QtGui.QPixmap(self.wf.path)
+            w, h = pm.width(), pm.height()
+        if self.rotation in (90, 270):
+            w, h = h, w
+        return w, h
+
+    def _clamp_scale(self, scale, bw, bh):
+        if bw and bh:
+            scale = min(scale, (self.MAX_PIXELS / (bw * bh)) ** 0.5)
+        return max(self.MIN_SCALE, min(scale, self.MAX_SCALE))
+
+    def zoom_by(self, factor, anchor=None):
+        if not self._page_count():
+            return
+        bw, bh = self._base_size()
+        self._zoom_to(self._clamp_scale(self.scale * factor, bw, bh), anchor)
+
+    def _zoom_to(self, scale, anchor=None):
+        vp = self.scroll.viewport()
+        anchor = anchor if anchor is not None else QtCore.QPoint(vp.width() // 2, vp.height() // 2)
+        old = self.view.size()
+        p = self.view.mapFrom(vp, anchor)
+        fx = p.x() / max(old.width(), 1)
+        fy = p.y() / max(old.height(), 1)
+        self.fit, self.scale = False, scale
+        self._render()
+        new = self.view.size()
+        self.scroll.horizontalScrollBar().setValue(round(fx * new.width() - anchor.x()))
+        self.scroll.verticalScrollBar().setValue(round(fy * new.height() - anchor.y()))
+
+    def _wheel_zoom(self, delta, pos):
+        self.zoom_by(1.15 ** (delta / 120), pos)
+
+    def fit_to_window(self):
+        self.fit = True
+        self._render()
+
+    def actual_size(self):
+        if self._page_count():
+            self._zoom_to(self._unit())
+
+    def toggle_fit(self):
+        if self.fit:
+            self.actual_size()
+        else:
+            self.fit_to_window()
+
+    def _pan(self, dx, dy):
+        h, v = self.scroll.horizontalScrollBar(), self.scroll.verticalScrollBar()
+        h.setValue(h.value() - dx)
+        v.setValue(v.value() - dy)
+
+    # --- файл і сторінки --------------------------------------------------
     def _close_doc(self):
         if self._doc is not None:
             self._doc.close()
@@ -208,6 +339,7 @@ class PagePreview(QtWidgets.QWidget):
             return
         self._close_doc()
         self.wf, self.page = wf, 0
+        self.fit = True
         if wf is not None and wf.is_pdf and not wf.error:
             try:
                 self._doc = pymupdf.open(wf.path)
@@ -232,35 +364,49 @@ class PagePreview(QtWidgets.QWidget):
         self.label.setText(f"Стор. {self.page + 1} / {n}" if n else "")
         self.btn_prev.setEnabled(n > 1 and self.page > 0)
         self.btn_next.setEnabled(n > 1 and self.page < n - 1)
+        for b in (self.btn_in, self.btn_out, self.btn_fit, self.btn_100):
+            b.setEnabled(bool(n))
+        self.zoom_label.setText(f"{round(self.scale / self._unit() * 100)}%" if n else "")
+
+    def _show_text(self, text):
+        self.view.setPixmap(QtGui.QPixmap())
+        self.view.setText(text)
+        self.view.setFixedSize(self.scroll.viewport().size())
 
     def _render(self):
-        self._update_nav()
         wf = self.wf
         if wf is None:
-            self.view.setPixmap(QtGui.QPixmap())
-            self.view.setText("Виберіть файл у списку,\nщоб побачити його сторінки.")
-            return
+            self._update_nav()
+            return self._show_text("Виберіть файл у списку,\nщоб побачити його сторінки.")
+        bw, bh = self._base_size()
+        if not (bw and bh):
+            self._update_nav()
+            return self._show_text(wf.error or "Для цього типу файлів попередній\nперегляд недоступний.")
         box = self.scroll.viewport().size()
-        w, h = max(box.width() - 16, 200), max(box.height() - 16, 200)
+        if self.fit:
+            fit = min(max(box.width() - 8, 100) / bw, max(box.height() - 8, 100) / bh)
+            self.scale = self._clamp_scale(fit, bw, bh)
+        scale = self._clamp_scale(self.scale, bw, bh)
+        self.scale = scale
         pix = None
         if self._doc is not None:
-            page = self._doc[self.page]
-            zoom = min(w / page.rect.width, h / page.rect.height)
-            zoom = max(0.2, min(zoom, 3.0))
-            p = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+            m = pymupdf.Matrix(scale, scale).prerotate(self.rotation)
+            p = self._doc[self.page].get_pixmap(matrix=m, alpha=False)
             img = QtGui.QImage(p.samples, p.width, p.height, p.stride, QtGui.QImage.Format_RGB888)
             pix = QtGui.QPixmap.fromImage(img.copy())
-        elif wf.kind == KIND_IMAGE:
-            src = QtGui.QPixmap(wf.path)
-            if not src.isNull():
-                pix = src.scaled(w, h, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
-        if pix is not None and self.rotation:
-            pix = pix.transformed(QtGui.QTransform().rotate(self.rotation), QtCore.Qt.SmoothTransformation)
-        if pix is None:
-            self.view.setPixmap(QtGui.QPixmap())
-            self.view.setText(wf.error or "Для цього типу файлів попередній\nперегляд недоступний.")
         else:
-            self.view.setPixmap(pix)
+            src = QtGui.QPixmap(wf.path)
+            if self.rotation:
+                src = src.transformed(QtGui.QTransform().rotate(self.rotation))
+            if not src.isNull():
+                pix = src.scaled(round(bw * scale), round(bh * scale), QtCore.Qt.IgnoreAspectRatio,
+                                 QtCore.Qt.SmoothTransformation)
+        self._update_nav()
+        if pix is None:
+            return self._show_text(wf.error or "Не вдалося показати файл.")
+        self.view.setText("")
+        self.view.setPixmap(pix)
+        self.view.setFixedSize(pix.size())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -272,5 +418,5 @@ class PagePreview(QtWidgets.QWidget):
 
     def _schedule_render(self):
         """Розмір області перегляду остаточно відомий лише після розкладки."""
-        if self.wf is not None:
+        if self.wf is None or self.fit:
             QtCore.QTimer.singleShot(0, self._render)

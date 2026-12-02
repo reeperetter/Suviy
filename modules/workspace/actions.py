@@ -514,6 +514,50 @@ class ConvertAction(Action):
         return outs
 
 
+def run_pdf_pipeline(ctx, make_searchable, translate_targets, lang, dewarp, text_formats,
+                     original_text, max_dpi, glossary=None):
+    """Спільний цикл OCR/перекладу: обробляє кожен PDF у тимчасовій теці, а
+    результати переносить під унікальними іменами через ctx.out_path."""
+    from modules.pdf_translator.pdf_pipeline import ProcessingCancelled, process_pdf
+    total_pages = sum(max(f.pages, 1) for f in ctx.files)
+    done_pages = 0
+    outs = []
+    for f in ctx.files:
+        if ctx.cancel.is_set():
+            break
+        n_file = max(f.pages, 1)
+        tmp = tempfile.mkdtemp(prefix="pdfm_proc_")
+
+        def page_cb(page_num, _n, base=done_pages):
+            ctx.progress(base + page_num, total_pages)
+
+        try:
+            ctx.log(f"=== {f.name} ===")
+            saved, _low = process_pdf(
+                f.path, tmp, max_dpi, make_searchable, list(translate_targets), None,
+                ctx.log, ctx.cancel, export_text_formats=text_formats,
+                export_original_text=original_text, page_progress_fn=page_cb,
+                source_lang=lang, dewarp=dewarp, glossary=glossary or set())
+            stem = os.path.splitext(f.name)[0]
+            for s in saved:
+                s_stem, ext = os.path.splitext(os.path.basename(s))
+                suffix = s_stem[len(stem):] if s_stem.startswith(stem) else "_" + s_stem
+                dest = ctx.out_path(f.path, suffix, ext)
+                shutil.move(s, dest)
+                outs.append(dest)
+            ctx.log(f"{f.name}: готово")
+        except ProcessingCancelled:
+            ctx.log("Скасовано.")
+            break
+        except Exception as e:
+            ctx.log(f"[ПОМИЛКА] {f.name}: {e}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        done_pages += n_file
+        ctx.progress(done_pages, total_pages)
+    return outs
+
+
 class OcrAction(Action):
     id = "ocr"
     title = "Розпізнати текст"
@@ -578,46 +622,154 @@ class OcrAction(Action):
         return True
 
     def run(self, ctx):
-        from modules.pdf_translator.pdf_pipeline import ProcessingCancelled, process_pdf
         o = ctx.options
-        total_pages = sum(max(f.pages, 1) for f in ctx.files)
-        done_pages = 0
-        outs = []
-        for f in ctx.files:
-            if ctx.cancel.is_set():
-                break
-            n_file = max(f.pages, 1)
-            tmp = tempfile.mkdtemp(prefix="pdfm_ocr_")
+        return run_pdf_pipeline(
+            ctx, make_searchable=True, translate_targets=[], lang=o["lang"], dewarp=o["dewarp"],
+            text_formats=o["text_formats"], original_text=True, max_dpi=self.MAX_DPI)
 
-            def page_cb(page_num, _n, base=done_pages):
-                ctx.progress(base + page_num, total_pages)
 
-            try:
-                ctx.log(f"=== {f.name} ===")
-                saved, _low = process_pdf(
-                    f.path, tmp, self.MAX_DPI, True, [], None, ctx.log, ctx.cancel,
-                    export_text_formats=o["text_formats"], export_original_text=True,
-                    page_progress_fn=page_cb, source_lang=o["lang"], dewarp=o["dewarp"])
-                stem = os.path.splitext(f.name)[0]
-                for s in saved:
-                    s_stem, ext = os.path.splitext(os.path.basename(s))
-                    suffix = s_stem[len(stem):] if s_stem.startswith(stem) else "_" + s_stem
-                    dest = ctx.out_path(f.path, suffix, ext)
-                    shutil.move(s, dest)
-                    outs.append(dest)
-                ctx.log(f"{f.name}: розпізнано")
-            except ProcessingCancelled:
-                ctx.log("Скасовано.")
-                break
-            except Exception as e:
-                ctx.log(f"[ПОМИЛКА] {f.name}: {e}")
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
-            done_pages += n_file
-            ctx.progress(done_pages, total_pages)
-        return outs
+class TranslateAction(Action):
+    id = "translate"
+    title = "Перекласти"
+    group = "Текст"
+    hint = ("Офлайн-переклад PDF зі збереженням макета (скан розпізнається автоматично). "
+            "Один результат на кожну мову: <ім'я>_<мова>.pdf.")
+    MAX_DPI = 600
+
+    def accepts(self, files):
+        return _only_pdf(files)
+
+    def build_options(self, parent):
+        from modules.common.settings import app_settings
+        from modules.pdf_translator.languages import BY_ISO, LANGUAGES
+        st = app_settings()
+        w = QtWidgets.QWidget(parent)
+        lay = QtWidgets.QFormLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.src = QtWidgets.QComboBox()
+        self.src.addItem("Автовизначення", "auto")
+        self.src.addItem("Українська + Англійська (змішаний)", "ukr+eng")
+        for lang in LANGUAGES:
+            self.src.addItem(lang.name, lang.tess)
+        lay.addRow("Мова оригіналу:", self.src)
+        row = QtWidgets.QHBoxLayout()
+        self.chk = {}
+        for iso, label, default in (("uk", "Українська", True), ("ru", "Російська", False),
+                                    ("en", "Англійська", False)):
+            c = QtWidgets.QCheckBox(label)
+            c.setChecked(st.value(f"workspace/translate/{iso}", default, type=bool))
+            self.chk[iso] = c
+            row.addWidget(c)
+        row.addStretch()
+        lay.addRow("Перекласти на:", row)
+        saved = str(st.value("workspace/translate/extra", "") or "")
+        self.extra = [c for c in saved.split(",") if c in BY_ISO]
+        self.btn_extra = QtWidgets.QPushButton()
+        self.btn_extra.setObjectName("BtnSecondary")
+        self.btn_extra.clicked.connect(self._choose_extra)
+        self.btn_glossary = QtWidgets.QPushButton("Глосарій (не перекладати)…")
+        self.btn_glossary.setObjectName("BtnSecondary")
+        self.btn_glossary.clicked.connect(self._edit_glossary)
+        brow = QtWidgets.QHBoxLayout()
+        brow.addWidget(self.btn_extra)
+        brow.addWidget(self.btn_glossary)
+        brow.addStretch()
+        lay.addRow("", brow)
+        self._update_extra_button()
+        trow = QtWidgets.QHBoxLayout()
+        self.chk_docx = QtWidgets.QCheckBox("DOCX")
+        self.chk_txt = QtWidgets.QCheckBox("TXT")
+        trow.addWidget(self.chk_docx)
+        trow.addWidget(self.chk_txt)
+        trow.addStretch()
+        lay.addRow("Текст окремо:", trow)
+        return w
+
+    def _update_extra_button(self):
+        n = len(self.extra)
+        self.btn_extra.setText("Інші мови…" if not n else f"Інші мови: {n}…")
+
+    def _choose_extra(self):
+        from PyQt5 import QtCore
+        from modules.pdf_translator.languages import LANGUAGES, MAIN_TARGETS
+        dlg = QtWidgets.QDialog(self.btn_extra)
+        dlg.setWindowTitle("Інші мови перекладу")
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lst = QtWidgets.QListWidget()
+        for lang in LANGUAGES:
+            if lang.iso in MAIN_TARGETS:
+                continue
+            item = QtWidgets.QListWidgetItem(lang.name)
+            item.setData(QtCore.Qt.UserRole, lang.iso)
+            item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
+            item.setCheckState(QtCore.Qt.Checked if lang.iso in self.extra else QtCore.Qt.Unchecked)
+            lst.addItem(item)
+        lay.addWidget(lst)
+        box = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        box.accepted.connect(dlg.accept)
+        box.rejected.connect(dlg.reject)
+        lay.addWidget(box)
+        dlg.resize(300, 420)
+        if dlg.exec_() == QtWidgets.QDialog.Accepted:
+            self.extra = [lst.item(i).data(QtCore.Qt.UserRole) for i in range(lst.count())
+                          if lst.item(i).checkState() == QtCore.Qt.Checked]
+            self._update_extra_button()
+
+    @staticmethod
+    def glossary_terms():
+        from modules.common.settings import app_settings
+        text = str(app_settings().value("glossary_terms", "") or "")
+        return {t.strip().lower() for t in text.splitlines() if t.strip()}
+
+    def _edit_glossary(self):
+        from modules.common.settings import app_settings
+        dlg = QtWidgets.QDialog(self.btn_glossary)
+        dlg.setWindowTitle("Глосарій - терміни, які не перекладати")
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lay.addWidget(QtWidgets.QLabel("По одному терміну на рядок (без урахування регістру)."))
+        edit = QtWidgets.QPlainTextEdit()
+        edit.setPlainText("\n".join(sorted(self.glossary_terms())))
+        lay.addWidget(edit)
+        box = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        box.accepted.connect(dlg.accept)
+        box.rejected.connect(dlg.reject)
+        lay.addWidget(box)
+        dlg.resize(400, 300)
+        if dlg.exec_() == QtWidgets.QDialog.Accepted:
+            terms = sorted({ln.strip().lower() for ln in edit.toPlainText().splitlines() if ln.strip()})
+            app_settings().setValue("glossary_terms", "\n".join(terms))
+
+    def options(self):
+        from modules.common.settings import app_settings
+        targets = [iso for iso, c in self.chk.items() if c.isChecked()]
+        targets += [c for c in self.extra if c not in targets]
+        if not targets:
+            raise ValueError("Виберіть хоча б одну мову перекладу.")
+        st = app_settings()
+        for iso, c in self.chk.items():
+            st.setValue(f"workspace/translate/{iso}", c.isChecked())
+        st.setValue("workspace/translate/extra", ",".join(self.extra))
+        formats = {fmt for fmt, c in (("docx", self.chk_docx), ("txt", self.chk_txt)) if c.isChecked()}
+        return {"targets": targets, "lang": self.src.currentData(), "text_formats": formats}
+
+    def prepare(self, parent, options):
+        from modules.pdf_translator.nllb_installer import ensure_translation_model
+        from modules.pdf_translator.tesseract_installer import (
+            ensure_language_data, ensure_tesseract_available)
+        return (ensure_tesseract_available(parent)
+                and ensure_language_data(parent, options["lang"])
+                and ensure_translation_model(parent))
+
+    def run(self, ctx):
+        o = ctx.options
+        return run_pdf_pipeline(
+            ctx, make_searchable=False, translate_targets=o["targets"], lang=o["lang"],
+            dewarp=False, text_formats=o["text_formats"], original_text=False,
+            max_dpi=self.MAX_DPI, glossary=self.glossary_terms())
 
 
 def default_actions():
     return [CompressAction(), MergeAction(), SplitAction(), RotateAction(), CropAction(),
-            ConvertAction(), OcrAction()]
+            ConvertAction(), OcrAction(), TranslateAction()]

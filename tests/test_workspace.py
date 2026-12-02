@@ -277,3 +277,51 @@ def test_ocr_action_makes_searchable_pdf_and_text(qapp, tmp_path):
     assert "OCR" in (tmp_path / "s_text.txt").read_text(encoding="utf-8")
     names = [f.name for f in page.model.files]
     assert "s_searchable.pdf" in names and "s_text.txt" in names
+
+
+def test_translate_action_runs_pipeline_per_language(qapp, tmp_path, monkeypatch):
+    from modules.pdf_translator import pdf_pipeline
+    from modules.workspace import actions as A
+
+    calls = {}
+
+    def fake_process_pdf(path, out_dir, dpi, make_searchable, targets, font, log, cancel, **kw):
+        calls.update(targets=list(targets), searchable=make_searchable, kw=kw)
+        base = os.path.splitext(os.path.basename(path))[0]
+        saved = []
+        for lang in targets:
+            p = os.path.join(out_dir, f"{base}_{lang}.pdf")
+            make_pdf(p, 1, lang)
+            saved.append(p)
+        for fmt in kw["export_text_formats"]:
+            p = os.path.join(out_dir, f"{base}_uk_text.{fmt}")
+            open(p, "w").write("x")
+            saved.append(p)
+        kw["page_progress_fn"](1, 1)
+        return saved, []
+
+    monkeypatch.setattr(pdf_pipeline, "process_pdf", fake_process_pdf)
+    monkeypatch.setattr(A.TranslateAction, "prepare", lambda self, parent, options: True)
+
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "doc.pdf", 1, "Hi")])
+    page.action_buttons["translate"].click()
+    act = page.current
+    assert act.id == "translate"
+    act.chk["ru"].setChecked(True)
+    act.chk_txt.setChecked(True)
+    run_action(qapp, page, "translate")
+    assert calls["targets"] == ["uk", "ru"] and calls["searchable"] is False
+    names = sorted(f.name for f in page.model.files)
+    assert {"doc_uk.pdf", "doc_ru.pdf", "doc_uk_text.txt"} <= set(names)
+
+
+def test_translate_requires_a_language(qapp, tmp_path):
+    import pytest
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "d.pdf", 1, "Hi")])
+    page.action_buttons["translate"].click()
+    act = page.current
+    for c in act.chk.values():
+        c.setChecked(False)
+    act.extra = []
+    with pytest.raises(ValueError):
+        act.options()

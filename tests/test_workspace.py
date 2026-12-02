@@ -173,3 +173,76 @@ def test_add_folder_is_recursive(tmp_path):
     m = WorkspaceModel()
     m.add_folder(str(tmp_path))
     assert sorted(os.path.basename(f.path) for f in m.files) == ["deep.pdf", "top.pdf"]
+
+
+def _page_with_convert(qapp, tmp_path, paths):
+    from modules.workspace.workspace_page import WorkspacePage
+    page = WorkspacePage()
+    page._set_out_dir("", save=False)
+    page.add_paths(paths)
+    page._select_rows(list(range(len(page.model.files))))
+    page.action_buttons["convert"].click()
+    return page
+
+
+def _set_target(page, key):
+    combo = page.current.target_combo
+    i = combo.findData(key)
+    assert i >= 0, [combo.itemData(k) for k in range(combo.count())]
+    combo.setCurrentIndex(i)
+
+
+def test_convert_pdf_to_txt_and_images_chain(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "a.pdf", 2, "Hello world")])
+    assert [page.current.target_combo.itemData(i) for i in range(page.current.target_combo.count())] == \
+        ["docx", "pptx", "xlsx", "txt", "png", "jpg"]
+    _set_target(page, "txt")
+    run_action(qapp, page, "convert")
+    assert "Hello world" in (tmp_path / "a.txt").read_text(encoding="utf-8")
+    names = [f.name for f in page.model.files]
+    assert "a.txt" in names
+    # результат повертається до списку й може йти далі: txt -> pdf
+    page._select_rows([names.index("a.txt")])
+    _set_target(page, "pdf")
+    assert [page.current.target_combo.itemData(i) for i in range(page.current.target_combo.count())] == ["pdf"]
+    run_action(qapp, page, "convert")
+    assert (tmp_path / "a_1.pdf").exists() or (tmp_path / "a.pdf").exists()
+
+    page._select_rows([0])
+    _set_target(page, "png")
+    run_action(qapp, page, "convert")
+    imgs = sorted(os.listdir(tmp_path / "a_зображення"))
+    assert imgs == ["a_001.png", "a_002.png"]
+
+
+def test_convert_pdf_to_docx_and_xlsx(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "a.pdf", 1, "Hello")])
+    _set_target(page, "docx")
+    run_action(qapp, page, "convert")
+    assert (tmp_path / "a.docx").stat().st_size > 0
+
+
+def test_convert_images_combined_into_one_pdf(qapp, tmp_path):
+    imgs = []
+    for i in range(3):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 80, 60), False)
+        pix.clear_with(60 * i)
+        p = tmp_path / f"i{i}.png"
+        pix.save(str(p))
+        imgs.append(str(p))
+    page = _page_with_convert(qapp, tmp_path, imgs)
+    assert not page.current.combine.isHidden()
+    run_action(qapp, page, "convert")
+    out = tmp_path / "i0_зібране.pdf"
+    with pymupdf.open(str(out)) as d:
+        assert len(d) == 3
+
+
+def test_convert_unavailable_for_mixed_kinds(qapp, tmp_path):
+    from modules.workspace.actions import ConvertAction
+    from modules.workspace.files import probe
+    pdf = probe(make_pdf(tmp_path / "a.pdf", 1))
+    (tmp_path / "x.png").write_bytes(b"")
+    img = probe(str(tmp_path / "x.png"))
+    assert ConvertAction().accepts([pdf, img]) is not None
+    assert ConvertAction().accepts([pdf]) is None

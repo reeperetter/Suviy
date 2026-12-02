@@ -82,6 +82,7 @@ class WorkspacePage(QtWidgets.QWidget):
         self.actions = actions or actions_mod.default_actions()
         self.current = None
         self._running = False
+        self._hold = False
         self._cancel = threading.Event()
         self._bridge = _Bridge(self)
         self._bridge.log.connect(self._on_log)
@@ -290,10 +291,16 @@ class WorkspacePage(QtWidgets.QWidget):
         return sorted(self.list.row(i) for i in self.list.selectedItems())
 
     def _select_rows(self, rows):
-        self.list.clearSelection()
-        for r in rows:
-            if 0 <= r < self.list.count():
-                self.list.item(r).setSelected(True)
+        """Замінює виділення одним кроком (без проміжного порожнього стану)."""
+        self.list.blockSignals(True)
+        try:
+            self.list.clearSelection()
+            for r in rows:
+                if 0 <= r < self.list.count():
+                    self.list.item(r).setSelected(True)
+        finally:
+            self.list.blockSignals(False)
+        self._selection_changed()
 
     def _target_files(self):
         """Вибрані файли, а якщо нічого не вибрано - усі."""
@@ -321,8 +328,12 @@ class WorkspacePage(QtWidgets.QWidget):
             b.setEnabled(reason is None and not self._running)
             b.setToolTip(a.hint if reason is None else reason)
         cur = self.current
-        if cur is not None and not self.action_buttons[cur.id].isEnabled():
+        # під час виконання кнопки вимкнені - це не привід скидати вибрану дію
+        if cur is not None and not self._running and not self._hold and cur.accepts(files) is not None:
             self._select_action(None)
+            cur = None
+        if cur is not None and hasattr(cur, "refresh"):
+            cur.refresh(files)
         self.btn_run.setEnabled(self.current is not None and not self._running)
 
     def _select_action(self, action):
@@ -350,6 +361,8 @@ class WorkspacePage(QtWidgets.QWidget):
             w = action.build_options(self)
             if w is not None:
                 self.options_holder.addWidget(w)
+            if hasattr(action, "refresh"):
+                action.refresh(self._target_files())
         self.btn_run.setEnabled(action is not None and not self._running)
 
     def _set_out_dir(self, path, save=True):
@@ -416,10 +429,15 @@ class WorkspacePage(QtWidgets.QWidget):
         if error:
             QtWidgets.QMessageBox.warning(self, self._action_name, error)
             self._on_log(f"[ПОМИЛКА] {error}")
-        added = self.add_paths(outs, origin="result", note=self._action_name.lower()) if outs else []
-        if added:
-            self._select_rows([self.model.files.index(f) for f in added if f in self.model.files])
-            self._on_log(f"Готово: нових файлів {len(added)} — вони вибрані в списку.")
-        elif not error:
-            self._on_log("Готово (нових файлів немає).")
+        # поки список перебудовується й виділення тимчасово порожнє, вибрану дію не скидаємо
+        self._hold = True
+        try:
+            added = self.add_paths(outs, origin="result", note=self._action_name.lower()) if outs else []
+            if added:
+                self._select_rows([self.model.files.index(f) for f in added if f in self.model.files])
+                self._on_log(f"Готово: нових файлів {len(added)} — вони вибрані в списку.")
+            elif not error:
+                self._on_log("Готово (нових файлів немає).")
+        finally:
+            self._hold = False
         self._update_actions()

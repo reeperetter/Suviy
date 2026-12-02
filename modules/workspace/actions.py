@@ -16,6 +16,9 @@ from modules.pdf_compressor.compressor_core import (
 from modules.pdf_merge.merge_core import merge_pdfs
 from modules.pdf_split.split_core import (
     MODE_BOOKMARKS, MODE_EACH, MODE_EVERY_N, MODE_RANGES, parse_ranges, split_pdf)
+from modules.pdf_convert import converters as cv
+from modules.pdf_translator.images_pdf import images_to_pdf
+from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
 
@@ -36,7 +39,7 @@ class RunContext:
 
     def out_path(self, src, suffix, ext=None):
         name = os.path.basename(src)
-        if ext:
+        if ext is not None:
             name = os.path.splitext(name)[0] + ext
         return resolve_output_path(self.target_dir(src), name, suffix, self.used, False)
 
@@ -347,5 +350,163 @@ class CropAction(Action):
         return outs
 
 
+# Цільовий формат -> (підпис, розширення результату)
+CONVERT_TARGETS = {
+    "pdf": ("PDF", ".pdf"),
+    "docx": ("Word (DOCX)", ".docx"),
+    "pptx": ("PowerPoint (PPTX)", ".pptx"),
+    "xlsx": ("Excel (XLSX)", ".xlsx"),
+    "txt": ("Текст (TXT)", ".txt"),
+    "png": ("Зображення PNG (кожна сторінка)", ""),
+    "jpg": ("Зображення JPG (кожна сторінка)", ""),
+}
+_IMAGE_TARGETS = ("png", "jpg")
+
+
+def convert_targets_for(wf):
+    """Формати, у які можна перетворити файл."""
+    if wf.kind == KIND_PDF:
+        return ["docx", "pptx", "xlsx", "txt", "png", "jpg"]
+    ext = os.path.splitext(wf.path)[1].lower()
+    if wf.kind in (KIND_IMAGE, KIND_OFFICE):
+        return ["pdf"]
+    if wf.kind == KIND_TEXT and ext in (".txt", ".md", ".csv"):
+        return ["pdf"]
+    return []
+
+
+class ConvertAction(Action):
+    id = "convert"
+    title = "Конвертувати"
+    group = "Формат"
+    hint = ("PDF ↔ Word/PowerPoint/Excel/текст/зображення; зображення, документи Office "
+            "і текст → PDF.")
+
+    def __init__(self):
+        self._targets = []
+
+    def accepts(self, files):
+        if not files:
+            return "Немає файлів"
+        if any(f.error for f in files):
+            return "Є файли з помилкою (пароль або пошкодження)"
+        if not self.common_targets(files):
+            return "Для цих файлів немає спільного формату (або тип не підтримується)"
+        return None
+
+    @staticmethod
+    def common_targets(files):
+        common = None
+        for f in files:
+            t = convert_targets_for(f)
+            common = t if common is None else [x for x in common if x in t]
+        return common or []
+
+    def build_options(self, parent):
+        w = QtWidgets.QWidget(parent)
+        lay = QtWidgets.QFormLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.target_combo = QtWidgets.QComboBox()
+        self.dpi_combo = QtWidgets.QComboBox()
+        for v, t in ((100, "100 (чернетка)"), (150, "150 (екран)"), (200, "200 (добра)"), (300, "300 (друк)")):
+            self.dpi_combo.addItem(t, v)
+        self.dpi_combo.setCurrentIndex(2)
+        self.combine = QtWidgets.QCheckBox("Усі зображення в один PDF (порядок зі списку)")
+        self.combine.setChecked(True)
+        self.target_combo.currentIndexChanged.connect(self._sync_visibility)
+        lay.addRow("Конвертувати в:", self.target_combo)
+        self.dpi_label = QtWidgets.QLabel("Якість (DPI):")
+        lay.addRow(self.dpi_label, self.dpi_combo)
+        lay.addRow("", self.combine)
+        self._form = lay
+        self._files = []
+        return w
+
+    def refresh(self, files):
+        """Список формату залежить від вибраних файлів."""
+        if not hasattr(self, "target_combo"):
+            return
+        self._files = files
+        keep = self.target_combo.currentData()
+        self.target_combo.blockSignals(True)
+        self.target_combo.clear()
+        for key in self.common_targets(files):
+            self.target_combo.addItem(CONVERT_TARGETS[key][0], key)
+        self.target_combo.setCurrentIndex(max(self.target_combo.findData(keep), 0))
+        self.target_combo.blockSignals(False)
+        self._sync_visibility()
+
+    def _sync_visibility(self):
+        t = self.target_combo.currentData()
+        show_dpi = t in _IMAGE_TARGETS or t == "pptx"
+        self.dpi_combo.setVisible(show_dpi)
+        self.dpi_label.setVisible(show_dpi)
+        many_images = t == "pdf" and sum(f.kind == KIND_IMAGE for f in self._files) > 1 \
+            and all(f.kind == KIND_IMAGE for f in self._files)
+        self.combine.setVisible(many_images)
+
+    def options(self):
+        t = self.target_combo.currentData()
+        if not t:
+            raise ValueError("Немає доступного формату для вибраних файлів.")
+        return {"target": t, "dpi": self.dpi_combo.currentData(),
+                "combine": not self.combine.isHidden() and self.combine.isChecked()}
+
+    @staticmethod
+    def convert_one(f, target, out, dpi):
+        """Одна конвертація; повертає список створених файлів."""
+        if target == "pdf":
+            ext = os.path.splitext(f.path)[1].lower()
+            if f.kind == KIND_IMAGE:
+                images_to_pdf([f.path], out)
+                return [out]
+            if f.kind == KIND_TEXT and ext in (".txt", ".md"):
+                return cv.txt_to_pdf(f.path, out)
+            return cv.office_to_pdf(f.path, out)
+        if target == "docx":
+            return cv.pdf_to_docx(f.path, out)
+        if target == "xlsx":
+            return cv.pdf_to_xlsx(f.path, out)
+        if target == "pptx":
+            return cv.pdf_to_pptx(f.path, out, dpi=dpi)
+        if target == "txt":
+            return cv.pdf_to_txt(f.path, out)
+        return cv.pdf_to_images(f.path, out, fmt=target, dpi=dpi)
+
+    def run(self, ctx):
+        target, dpi = ctx.options["target"], ctx.options["dpi"]
+        ext = CONVERT_TARGETS[target][1]
+        outs = []
+        if target == "pdf" and ctx.options.get("combine") and len(ctx.files) > 1:
+            out = ctx.out_path(ctx.files[0].path, "_зібране", ".pdf")
+            try:
+                images_to_pdf([f.path for f in ctx.files], out, log_fn=None,
+                              progress_fn=ctx.progress, cancel_event=ctx.cancel)
+                ctx.log(f"{len(ctx.files)} зображень → {os.path.basename(out)}")
+                outs.append(out)
+            except Exception as e:
+                ctx.log(f"[ПОМИЛКА] {e}")
+            return outs
+        for i, f in enumerate(ctx.files, 1):
+            if ctx.cancel.is_set():
+                break
+            try:
+                if target in _IMAGE_TARGETS:
+                    folder = ctx.out_path(f.path, "_зображення", "")
+                    os.makedirs(folder, exist_ok=True)
+                    out = os.path.join(folder, os.path.splitext(f.name)[0])
+                else:
+                    out = ctx.out_path(f.path, "", ext)
+                made = self.convert_one(f, target, out, dpi)
+                ctx.log(f"{f.name}: створено {len(made)} файл(ів)"
+                        + (f" → {os.path.basename(made[0])}" if len(made) == 1 else ""))
+                outs.extend(made)
+            except Exception as e:
+                ctx.log(f"[ПОМИЛКА] {f.name}: {e}")
+            ctx.progress(i, len(ctx.files))
+        return outs
+
+
 def default_actions():
-    return [CompressAction(), MergeAction(), SplitAction(), RotateAction(), CropAction()]
+    return [CompressAction(), MergeAction(), SplitAction(), RotateAction(), CropAction(),
+            ConvertAction()]

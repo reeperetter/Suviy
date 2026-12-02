@@ -505,3 +505,95 @@ def test_preview_ignores_stale_conversion(qapp, tmp_path):
     stale = (str(tmp_path / "other.xlsx"), 0, 0)
     pv._on_converted(stale, str(tmp_path / "p.pdf"), "")
     assert pv.wf.path.endswith("p.pdf") and pv._doc is not None
+
+
+def _text_pdf(path):
+    from modules.workspace import ops
+    d = pymupdf.open()
+    pg = d.new_page(width=400, height=300)
+    pg.insert_text((40, 60), "Hello old world", fontsize=14, fontname="helv")
+    pg.insert_text((40, 80), "Second line stays", fontsize=14, fontname="helv")
+    pg.insert_text((40, 130), "Ціна 100 грн", fontsize=12, fontname="dejavu", fontfile=ops.FONT_PATH)
+    d.new_page(width=400, height=300).insert_text((40, 60), "Page two", fontsize=14, fontname="helv")
+    d.save(str(path))
+    return str(path)
+
+
+def _pick(page, text_start):
+    act = page.current
+    idx = next(i for i, r in enumerate(act.regions) if r["text"].startswith(text_start))
+    page.preview.region_picked.emit(idx)
+    return act
+
+
+def test_edit_text_action_flow(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "e.pdf")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    assert act.id == "edit" and len(act.regions) == 3 and act.work is not None
+    # без правок виконати не можна
+    import pytest
+    with pytest.raises(ValueError):
+        act.options()
+
+    _pick(page, "Hello")
+    assert act.text_edit.isEnabled() and act.text_edit.toPlainText() == "Hello old world"
+    act.text_edit.setPlainText("Hello NEW world")
+    act.apply_edit()
+    assert "Hello NEW world" in act.work[0].get_text() and "old" not in act.work[0].get_text()
+    assert "Second line stays" in act.work[0].get_text() and len(act.edits) == 1
+    assert page.preview._doc is act.work                      # правку видно в перегляді
+
+    # кирилиця + повторна правка тієї ж області замінює попередню, а не додає нову
+    _pick(page, "Ціна")
+    act.text_edit.setPlainText("Ціна 250 грн")
+    act.apply_edit()
+    _pick(page, "Hello")
+    act.text_edit.setPlainText("Hello AGAIN")
+    act.apply_edit()
+    assert len(act.edits) == 2
+    txt = act.work[0].get_text()
+    assert "Hello AGAIN" in txt and "NEW" not in txt and "Ціна 250 грн" in txt
+
+    act.undo_last()
+    assert len(act.edits) == 1 and "Hello AGAIN" in act.work[0].get_text() and "250" not in act.work[0].get_text()
+
+    # друга сторінка
+    page.preview.goto(1)
+    assert [r["text"] for r in act.regions] == ["Page two"]
+
+    run_action(qapp, page, "edit")
+    with pymupdf.open(str(tmp_path / "e_ред.pdf")) as d:
+        assert "Hello AGAIN" in d[0].get_text() and "Second line stays" in d[0].get_text()
+        assert "Page two" in d[1].get_text()
+    with pymupdf.open(str(tmp_path / "e.pdf")) as d:         # оригінал не змінено
+        assert "old world" in d[0].get_text()
+
+
+def test_edit_text_needs_single_pdf_and_restores_preview(qapp, tmp_path):
+    from modules.workspace.actions import EditTextAction
+    from modules.workspace.files import probe
+    a, b = probe(make_pdf(tmp_path / "a.pdf", 1)), probe(make_pdf(tmp_path / "b.pdf", 1))
+    assert EditTextAction().accepts([a, b]) is not None and EditTextAction().accepts([a]) is None
+    page = _page_with_convert(qapp, tmp_path, [str(tmp_path / "a.pdf")])
+    page.action_buttons["edit"].click()
+    assert page.preview.view.pick_enabled
+    page.action_buttons["rotate"].click()                     # перемикання дії повертає звичайний перегляд
+    assert not page.preview.view.pick_enabled and page.preview._doc is not None and not page.preview._ext_doc
+
+
+def test_edit_text_on_rotated_page_and_vertical_text(tmp_path):
+    from modules.workspace import ops
+    d = pymupdf.open()
+    pg = d.new_page(width=400, height=300)
+    pg.insert_text((40, 60), "Normal line", fontsize=14, fontname="helv")
+    pg.insert_text((300, 250), "Vertical text", fontsize=14, fontname="helv", rotate=90)
+    pg.set_rotation(90)
+    regs = {r["text"]: r for r in ops.extract_regions(pg)}
+    assert regs["Normal line"]["rotate"] == 0 and regs["Vertical text"]["rotate"] == 90
+    for old, new in (("Normal line", "Normal LINE"), ("Vertical text", "Vertical TEXT")):
+        r = regs[old]
+        ops.apply_text_edit(pg, {"bbox": r["bbox"], "text": new, "size": r["size"], "family": "sans",
+                                 "color": r["color"], "rotate": r["rotate"]})
+    after = {r["text"]: r["rotate"] for r in ops.extract_regions(pg)}
+    assert after == {"Normal LINE": 0, "Vertical TEXT": 90}      # напрямок тексту збережено

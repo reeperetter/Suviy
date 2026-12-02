@@ -162,14 +162,14 @@ class WorkspacePage(QtWidgets.QWidget):
         self.action_group = QtWidgets.QButtonGroup(self)
         self.action_group.setExclusive(True)
         self.action_buttons = {}
-        cols = 4
+        cols = 3
         for i, a in enumerate(self.actions):
             b = QtWidgets.QPushButton(a.title)
             b.setCheckable(True)
             b.setObjectName("BtnSecondary")
             b.setMinimumHeight(36)
             b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-            if i < 8:
+            if i < 9:
                 b.setToolTip(f"{a.title} (Ctrl+{i + 1})")
             self.action_group.addButton(b)
             self.action_buttons[a.id] = b

@@ -10,6 +10,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Callable
 
+import pymupdf
 from PyQt5 import QtWidgets
 
 from modules.common.outputs import resolve_output_path
@@ -21,6 +22,7 @@ from modules.pdf_split.split_core import (
 from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
+from modules.workspace import ops
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
 
@@ -786,6 +788,280 @@ class TranslateAction(Action):
             max_dpi=self.MAX_DPI, glossary=self.glossary_terms())
 
 
+class EditTextAction(Action):
+    id = "edit"
+    title = "Редагувати текст"
+    group = "Текст"
+    hint = ("Клацніть на текст у перегляді, виправте його праворуч і натисніть «Застосувати» - "
+            "правка одразу видна. «Виконати» збереже новий PDF. Шрифт підбирається найближчий "
+            "до оригіналу (вбудований у файл шрифт повторно використати не вдається).")
+    suffix = "_ред"
+
+    def __init__(self):
+        self.preview = None
+        self.src = None
+        self.work = None
+        self.edits = []
+        self.regions = []
+        self.sel = -1
+
+    def accepts(self, files):
+        reason = _only_pdf(files)
+        if reason:
+            return reason
+        if len(files) != 1:
+            return "Для редагування тексту виберіть один PDF"
+        return None
+
+    # --- життєвий цикл перегляду -------------------------------------------
+    def attach_preview(self, preview):
+        self.preview = preview
+        preview.set_pick_mode(True)
+        preview.region_picked.connect(self._picked)
+        preview.page_changed.connect(self._reload_regions)
+
+    def detach_preview(self, preview):
+        try:
+            preview.region_picked.disconnect(self._picked)
+            preview.page_changed.disconnect(self._reload_regions)
+        except TypeError:
+            pass
+        preview.set_pick_mode(False)
+        preview.use_document(None)
+        self._close_work()
+        self.src, self.edits, self.regions, self.sel = None, [], [], -1
+        self.preview = None
+
+    def _close_work(self):
+        if self.work is not None:
+            self.work.close()
+            self.work = None
+
+    def refresh(self, files):
+        """Викликається при зміні вибору: завантажуємо вибраний PDF у робочий документ."""
+        if not hasattr(self, "text_edit") or self.preview is None:
+            return
+        wf = files[0] if len(files) == 1 else None
+        path = wf.path if wf is not None and wf.is_pdf and not wf.error else None
+        if path == self.src:
+            return
+        self.edits = []
+        self.src = path
+        old = self.work
+        self.work = None
+        if path:
+            try:
+                self.work = pymupdf.open(path)
+            except Exception as e:
+                self.status.setText(f"Не вдалося відкрити файл: {e}")
+        self.preview.use_document(self.work) if self.work is not None else self.preview.use_document(None)
+        if old is not None:
+            old.close()
+        self._after_edits_changed()
+
+    # --- інтерфейс -----------------------------------------------------------
+    def build_options(self, parent):
+        w = QtWidgets.QWidget(parent)
+        lay = QtWidgets.QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("Що вибирати:"))
+        self.mode = QtWidgets.QComboBox()
+        self.mode.addItem("Рядок", "line")
+        self.mode.addItem("Абзац (текст переформатується)", "block")
+        self.mode.currentIndexChanged.connect(lambda _=0: self._reload_regions())
+        row.addWidget(self.mode, 1)
+        lay.addLayout(row)
+        self.info = QtWidgets.QLabel("Клацніть на текст у перегляді.")
+        self.info.setObjectName("MutedLabel")
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+        self.text_edit = QtWidgets.QPlainTextEdit()
+        self.text_edit.setFixedHeight(84)
+        self.text_edit.setEnabled(False)
+        lay.addWidget(self.text_edit)
+        frow = QtWidgets.QHBoxLayout()
+        self.font_combo = QtWidgets.QComboBox()
+        for key, label in ops.FONT_CHOICES:
+            self.font_combo.addItem(label, key)
+        self.size_spin = QtWidgets.QDoubleSpinBox()
+        self.size_spin.setRange(4.0, 200.0)
+        self.size_spin.setSingleStep(0.5)
+        self.size_spin.setSuffix(" pt")
+        self.bold = QtWidgets.QCheckBox("Ж")
+        self.italic = QtWidgets.QCheckBox("К")
+        self.align = QtWidgets.QComboBox()
+        for v, t in ((0, "Ліворуч"), (1, "По центру"), (2, "Праворуч")):
+            self.align.addItem(t, v)
+        for wdg in (self.font_combo, self.size_spin, self.bold, self.italic, self.align):
+            frow.addWidget(wdg)
+            wdg.setEnabled(False)
+        lay.addLayout(frow)
+        brow = QtWidgets.QHBoxLayout()
+        self.btn_apply = QtWidgets.QPushButton("Застосувати")
+        self.btn_apply.setObjectName("BtnPrimary")
+        self.btn_apply.setEnabled(False)
+        self.btn_apply.clicked.connect(self.apply_edit)
+        self.btn_undo = QtWidgets.QPushButton("Відмінити останню")
+        self.btn_undo.setObjectName("BtnSecondary")
+        self.btn_undo.clicked.connect(self.undo_last)
+        self.btn_reset = QtWidgets.QPushButton("Скинути всі")
+        self.btn_reset.setObjectName("BtnDanger")
+        self.btn_reset.clicked.connect(self.reset_edits)
+        for b in (self.btn_apply, self.btn_undo, self.btn_reset):
+            brow.addWidget(b)
+        lay.addLayout(brow)
+        self.status = QtWidgets.QLabel("")
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        self._after_edits_changed()
+        return w
+
+    def _after_edits_changed(self):
+        if not hasattr(self, "btn_undo"):
+            return
+        n = len(self.edits)
+        self.btn_undo.setEnabled(n > 0)
+        self.btn_reset.setEnabled(n > 0)
+        self.status.setText(f"Правок: {n}" if n else "Правок поки немає.")
+
+    # --- області тексту ------------------------------------------------------
+    def _page_no(self):
+        return self.preview.page if self.preview is not None else 0
+
+    def _reload_regions(self, *_):
+        self.sel = -1
+        self._set_editor(None)
+        self.regions = []
+        if self.work is None or self.preview is None or not len(self.work):
+            return
+        page = self.work[min(self._page_no(), len(self.work) - 1)]
+        self.regions = ops.extract_regions(page, self.mode.currentData())
+        rot = page.rotation_matrix
+        rects = [tuple(pymupdf.Rect(r["bbox"]) * rot) for r in self.regions]
+        self.preview.set_pick_regions(rects, -1)
+        if not self.regions:
+            self.info.setText("На цій сторінці немає тексту, який можна редагувати. "
+                              "Для скану спершу виконайте «Розпізнати текст».")
+        else:
+            self.info.setText("Клацніть на текст у перегляді.")
+
+    def _picked(self, idx):
+        if idx < 0 or idx >= len(self.regions):
+            self.sel = -1
+            self.preview.select_region(-1)
+            self._set_editor(None)
+            return
+        self.sel = idx
+        self.preview.select_region(idx)
+        self._set_editor(self.regions[idx])
+
+    def _set_editor(self, reg):
+        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.bold, self.italic,
+                    self.align, self.btn_apply):
+            wdg.setEnabled(reg is not None)
+        if reg is None:
+            self.text_edit.setPlainText("")
+            return
+        fam, bold, italic = ops.guess_font(reg["font"], reg["flags"])
+        self.text_edit.setPlainText(reg["text"])
+        self.size_spin.setValue(round(reg["size"] * 2) / 2)
+        self.font_combo.setCurrentIndex(0)
+        self.bold.setChecked(bold)
+        self.italic.setChecked(italic)
+        self.align.setCurrentIndex(self._guess_align(reg))
+        self.info.setText(f"Шрифт у файлі: {reg['font']}, {reg['size']:.1f} pt. Виправте текст і застосуйте.")
+        self.text_edit.setFocus()
+
+    def _guess_align(self, reg):
+        if reg["rotate"] or reg["lines"] > 1 or self.work is None:
+            return 0
+        page = self.work[min(self._page_no(), len(self.work) - 1)]
+        x0, _y0, x1, _y1 = reg["bbox"]
+        pw = page.rect.width
+        centred = abs((x0 + x1) / 2 - pw / 2) < 0.02 * pw and (x1 - x0) < 0.8 * pw
+        return 1 if centred else 0
+
+    # --- правки --------------------------------------------------------------
+    def _build_edit(self, reg):
+        fam = self.font_combo.currentData()
+        if fam == "auto":
+            fam = ops.guess_font(reg["font"], reg["flags"])[0]
+        return {"page": self._page_no(), "bbox": reg["bbox"], "text": self.text_edit.toPlainText().rstrip(),
+                "size": float(self.size_spin.value()), "family": fam, "bold": self.bold.isChecked(),
+                "italic": self.italic.isChecked(), "color": reg["color"], "align": self.align.currentData(),
+                "rotate": reg["rotate"]}
+
+    def apply_edit(self):
+        if self.sel < 0 or self.sel >= len(self.regions) or self.work is None:
+            return
+        reg = self.regions[self.sel]
+        new = self._build_edit(reg)
+        cx = (reg["bbox"][0] + reg["bbox"][2]) / 2
+        cy = (reg["bbox"][1] + reg["bbox"][3]) / 2
+        previous = None
+        for i, e in enumerate(self.edits):
+            if e["page"] == new["page"] and pymupdf.Rect(e["bbox"]).contains(pymupdf.Point(cx, cy)):
+                previous = (i, e)
+                break
+        if previous is not None:          # повторна правка тієї самої області - заміна
+            i, e = previous
+            backup = dict(e)
+            new["bbox"] = e["bbox"]
+            self.edits[i] = new
+        else:
+            backup = None
+            self.edits.append(new)
+        if not self._rebuild():
+            # правка не вдалася - повертаємо попередній стан
+            if backup is not None:
+                self.edits[previous[0]] = backup
+            else:
+                self.edits.pop()
+            self._rebuild()
+
+    def undo_last(self):
+        if self.edits:
+            self.edits.pop()
+            self._rebuild()
+
+    def reset_edits(self):
+        self.edits = []
+        self._rebuild()
+
+    def _rebuild(self):
+        """Заново застосовує всі правки до оригіналу й показує результат у перегляді."""
+        if not self.src:
+            return False
+        try:
+            doc = pymupdf.open(self.src)
+            ops.apply_text_edits(doc, self.edits)
+        except Exception as e:
+            self.status.setText(f"Не вдалося застосувати правку: {e}")
+            return False
+        old = self.work
+        self.work = doc
+        self.preview.use_document(doc)      # сам викличе _reload_regions через page_changed
+        if old is not None:
+            old.close()
+        self._after_edits_changed()
+        return True
+
+    # --- виконання -----------------------------------------------------------
+    def options(self):
+        if not self.edits:
+            raise ValueError("Спочатку внесіть хоча б одну правку: клацніть на текст у перегляді, "
+                             "змініть його і натисніть «Застосувати».")
+        return {"edits": [dict(e) for e in self.edits]}
+
+    def run(self, ctx):
+        f = ctx.files[0]
+        out = ctx.out_path(f.path, self.suffix, ".pdf")
+        ops.edit_pdf(f.path, out, ctx.options["edits"])
+        ctx.log(f"{f.name}: внесено правок: {len(ctx.options['edits'])} → {os.path.basename(out)}")
+        return [out]
+
+
 def default_actions():
     return [CompressAction(), MergeAction(), SplitAction(), RotateAction(), CropAction(),
-            ConvertAction(), OcrAction(), TranslateAction()]
+            EditTextAction(), ConvertAction(), OcrAction(), TranslateAction()]

@@ -31,6 +31,7 @@ class _PageLabel(QtWidgets.QLabel):
     frame_changed = QtCore.pyqtSignal(object)
     panned = QtCore.pyqtSignal(int, int)        # зсув у пікселях (dx, dy)
     double_clicked = QtCore.pyqtSignal()
+    region_clicked = QtCore.pyqtSignal(int)     # індекс вибраної текстової області або -1
     HANDLE = 8
 
     def __init__(self, parent=None):
@@ -39,12 +40,42 @@ class _PageLabel(QtWidgets.QLabel):
         self.frame = None        # QRectF у частках
         self._drag = None        # (режим, початкова точка, початкова рамка)
         self._pan_last = None    # глобальна позиція під час пересування
+        self.pick_enabled = False
+        self.regions = []        # список QRectF у частках сторінки
+        self.region_sel = -1
+        self._hover = -1
+        self._press_pos = None
+        self._moved = 0
         self.setMouseTracking(True)
 
     def set_crop_enabled(self, on):
         self.crop_enabled = on
         self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.OpenHandCursor)
         self.update()
+
+    def set_pick(self, on):
+        self.pick_enabled = on
+        if not on:
+            self.regions, self.region_sel, self._hover = [], -1, -1
+        self.update()
+
+    def set_regions(self, regions, selected=-1):
+        self.regions, self.region_sel, self._hover = list(regions), selected, -1
+        self.update()
+
+    def _region_at(self, pos):
+        pr = self._pix_rect()
+        if pr.isEmpty():
+            return -1
+        best, best_area = -1, None
+        for i, r in enumerate(self.regions):
+            px = QtCore.QRectF(pr.x() + r.left() * pr.width(), pr.y() + r.top() * pr.height(),
+                               r.width() * pr.width(), r.height() * pr.height())
+            if px.adjusted(-2, -2, 2, 2).contains(QtCore.QPointF(pos)):
+                area = px.width() * px.height()
+                if best_area is None or area < best_area:
+                    best, best_area = i, area
+        return best
 
     def set_frame(self, frame, emit=True):
         self.frame = frame
@@ -74,8 +105,27 @@ class _PageLabel(QtWidgets.QLabel):
         y = min(max((pos.y() - pr.y()) / pr.height(), 0.0), 1.0)
         return QtCore.QPointF(x, y)
 
+    def _paint_regions(self):
+        p = QtGui.QPainter(self)
+        pr = self._pix_rect()
+        for i, r in enumerate(self.regions):
+            px = QtCore.QRectF(pr.x() + r.left() * pr.width(), pr.y() + r.top() * pr.height(),
+                               r.width() * pr.width(), r.height() * pr.height())
+            if i == self.region_sel:
+                p.setPen(QtGui.QPen(QtGui.QColor("#d2691e"), 2))
+                p.setBrush(QtGui.QColor(210, 105, 30, 60))
+            elif i == self._hover:
+                p.setPen(QtGui.QPen(QtGui.QColor("#2d7dd2"), 2))
+                p.setBrush(QtGui.QColor(45, 125, 210, 50))
+            else:
+                p.setPen(QtGui.QPen(QtGui.QColor(45, 125, 210, 110), 1))
+                p.setBrush(QtCore.Qt.NoBrush)
+            p.drawRect(px)
+
     def paintEvent(self, event):
         super().paintEvent(event)
+        if self.pick_enabled and self.regions:
+            self._paint_regions()
         if not (self.crop_enabled and self.frame is not None):
             return
         p = QtGui.QPainter(self)
@@ -118,7 +168,7 @@ class _PageLabel(QtWidgets.QLabel):
             (b == QtCore.Qt.LeftButton and not self.crop_enabled)
 
     def mouseDoubleClickEvent(self, e):
-        if e.button() == QtCore.Qt.LeftButton and not self.crop_enabled:
+        if e.button() == QtCore.Qt.LeftButton and not self.crop_enabled and not self.pick_enabled:
             self.double_clicked.emit()
         else:
             super().mouseDoubleClickEvent(e)
@@ -129,6 +179,7 @@ class _PageLabel(QtWidgets.QLabel):
     def mousePressEvent(self, e):
         if self._wants_pan(e) and not self._pix_rect().isEmpty():
             self._pan_last = e.globalPos()
+            self._press_pos, self._moved = e.pos(), 0
             self.setCursor(QtCore.Qt.ClosedHandCursor)
             return
         if not self.crop_enabled or e.button() != QtCore.Qt.LeftButton or self._pix_rect().isEmpty():
@@ -146,8 +197,15 @@ class _PageLabel(QtWidgets.QLabel):
         if self._pan_last is not None:
             d = e.globalPos() - self._pan_last
             self._pan_last = e.globalPos()
+            self._moved += abs(d.x()) + abs(d.y())
             self.panned.emit(d.x(), d.y())
             return
+        if self.pick_enabled:
+            h = self._region_at(e.pos())
+            if h != self._hover:
+                self._hover = h
+                self.update()
+            self.setCursor(QtCore.Qt.PointingHandCursor if h >= 0 else QtCore.Qt.OpenHandCursor)
         if not self.crop_enabled:
             return super().mouseMoveEvent(e)
         pos = QtCore.QPointF(e.pos())
@@ -185,6 +243,8 @@ class _PageLabel(QtWidgets.QLabel):
         if self._pan_last is not None:
             self._pan_last = None
             self.setCursor(QtCore.Qt.CrossCursor if self.crop_enabled else QtCore.Qt.OpenHandCursor)
+            if self.pick_enabled and e.button() == QtCore.Qt.LeftButton and self._moved < 4:
+                self.region_clicked.emit(self._region_at(e.pos()))   # клік без перетягування
             return
         if self._drag is None:
             return super().mouseReleaseEvent(e)
@@ -209,6 +269,7 @@ class _Scroll(QtWidgets.QScrollArea):
 
 class PagePreview(QtWidgets.QWidget):
     page_changed = QtCore.pyqtSignal(int)
+    region_picked = QtCore.pyqtSignal(int)
     MIN_SCALE, MAX_SCALE = 0.1, 8.0
     MAX_PIXELS = 16_000_000          # обмеження пам'яті при великому збільшенні
     PDF_UNIT = 96 / 72               # «100%» = розмір на екрані при 96 dpi
@@ -235,6 +296,8 @@ class PagePreview(QtWidgets.QWidget):
         self.view.setObjectName("MutedLabel")
         self.view.panned.connect(self._pan)
         self.view.double_clicked.connect(self.toggle_fit)
+        self.view.region_clicked.connect(self.region_picked.emit)
+        self._ext_doc = False        # документ належить дії (не закривати тут)
         self.scroll = _Scroll()
         self.scroll.setWidgetResizable(False)
         self.scroll.setAlignment(QtCore.Qt.AlignCenter)
@@ -355,9 +418,49 @@ class PagePreview(QtWidgets.QWidget):
 
     # --- файл і сторінки --------------------------------------------------
     def _close_doc(self):
-        if self._doc is not None:
+        if self._doc is not None and not self._ext_doc:
             self._doc.close()
-            self._doc = None
+        self._doc, self._ext_doc = None, False
+
+    # --- вибір текстових областей (редагування тексту) ----------------------
+    def set_pick_mode(self, on):
+        self.view.set_pick(on)
+
+    def set_pick_regions(self, rects, selected=-1):
+        """rects - прямокутники у координатах поточної (повернутої) сторінки."""
+        if self._doc is None or not len(self._doc):
+            return self.view.set_regions([], -1)
+        r = self._doc[self.page].rect
+        w, h = max(r.width, 1e-6), max(r.height, 1e-6)
+        self.view.set_regions([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h,
+                                             (x1 - x0) / w, (y1 - y0) / h)
+                               for (x0, y0, x1, y1) in rects], selected)
+
+    def select_region(self, index):
+        self.view.region_sel = index
+        self.view.update()
+
+    def use_document(self, doc):
+        """Показує документ, яким керує дія (наприклад, з незбереженими правками).
+        None - повернутися до файлу зі списку."""
+        self._close_doc()
+        if doc is not None:
+            self._doc, self._ext_doc = doc, True
+            self.page = min(self.page, max(len(doc) - 1, 0))
+        else:
+            self._open_current()
+        self._render()
+        self.page_changed.emit(self.page)
+
+    def _open_current(self):
+        wf = self.wf
+        if wf is not None and wf.is_pdf and not wf.error:
+            try:
+                self._doc = pymupdf.open(wf.path)
+            except Exception:
+                self._doc = None
+        elif wf is not None and wf.kind in (KIND_OFFICE, KIND_TEXT) and not wf.error:
+            self._open_converted(wf)
 
     def show_file(self, wf):
         if wf is not None and self.wf is not None and wf.path == self.wf.path and self.wf.pages == wf.pages:
@@ -367,13 +470,7 @@ class PagePreview(QtWidgets.QWidget):
         self.wf, self.page = wf, 0
         self.fit = True
         self._note = ""
-        if wf is not None and wf.is_pdf and not wf.error:
-            try:
-                self._doc = pymupdf.open(wf.path)
-            except Exception:
-                self._doc = None
-        elif wf is not None and wf.kind in (KIND_OFFICE, KIND_TEXT) and not wf.error:
-            self._open_converted(wf)
+        self._open_current()
         self._render()
 
     # --- перегляд документів Office/тексту через PDF-копію ---------------------

@@ -36,8 +36,8 @@ class MainHubWindow(QtWidgets.QMainWindow):
     SHORTCUTS = [
         ("Ctrl+O", "Додати файли до списку"),
         ("Ctrl+0", "Файли та дії (повернутися з налаштувань)"),
-        ("Ctrl+1 … Ctrl+8", "Вибрати дію: стиснути, об'єднати, розділити, повернути, "
-                            "обрізати, конвертувати, розпізнати, перекласти"),
+        ("Ctrl+1 … Ctrl+9", "Вибрати дію: стиснути, об'єднати, розділити, повернути, обрізати, "
+                            "редагувати текст, конвертувати, розпізнати, перекласти"),
         ("Ctrl+,", "Налаштування"),
         ("Esc", "Назад з налаштувань"),
         ("Ctrl+Q", "Вийти"),
@@ -57,7 +57,7 @@ class MainHubWindow(QtWidgets.QMainWindow):
         add("Ctrl+,", lambda: self.go_to_module(1))
         add("Ctrl+0", lambda: self.go_to_module(0))
         add("Esc", self._escape)
-        for i in range(1, 9):
+        for i in range(1, 10):
             add(f"Ctrl+{i}", lambda i=i: self._shortcut_action(i - 1))
 
     def _escape(self):

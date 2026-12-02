@@ -246,3 +246,34 @@ def test_convert_unavailable_for_mixed_kinds(qapp, tmp_path):
     img = probe(str(tmp_path / "x.png"))
     assert ConvertAction().accepts([pdf, img]) is not None
     assert ConvertAction().accepts([pdf]) is None
+
+
+def _scan_pdf(path, text="Hello OCR world"):
+    src = pymupdf.open()
+    pg = src.new_page(width=400, height=200)
+    pg.insert_text((30, 100), text, fontsize=28)
+    pix = pg.get_pixmap(dpi=200)
+    scan = pymupdf.open()
+    sp = scan.new_page(width=400, height=200)
+    sp.insert_image(sp.rect, pixmap=pix)
+    scan.save(str(path))
+    return str(path)
+
+
+def test_ocr_action_makes_searchable_pdf_and_text(qapp, tmp_path):
+    import shutil
+    import pytest
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract недоступний")
+    page = _page_with_convert(qapp, tmp_path, [_scan_pdf(tmp_path / "s.pdf")])
+    page.action_buttons["ocr"].click()
+    act = page.current
+    assert act.id == "ocr"
+    act.lang.setCurrentIndex(act.lang.findData("eng"))
+    act.chk_txt.setChecked(True)
+    run_action(qapp, page, "ocr")
+    with pymupdf.open(str(tmp_path / "s_searchable.pdf")) as d:
+        assert "OCR" in d[0].get_text()
+    assert "OCR" in (tmp_path / "s_text.txt").read_text(encoding="utf-8")
+    names = [f.name for f in page.model.files]
+    assert "s_searchable.pdf" in names and "s_text.txt" in names

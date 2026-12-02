@@ -389,6 +389,8 @@ class WorkspacePage(QtWidgets.QWidget):
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Параметри", str(e))
             return
+        if not self.current.prepare(self, options):
+            return
         ctx = actions_mod.RunContext(
             files=files, options=options, out_dir=self.out_dir,
             log=self._bridge.log.emit, progress=self._bridge.progress.emit, cancel=self._cancel)

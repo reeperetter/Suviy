@@ -4,6 +4,8 @@
 параметрів і метод run(), що створює НОВІ файли поруч з оригіналами.
 """
 import os
+import shutil
+import tempfile
 import threading
 from dataclasses import dataclass, field
 from typing import Callable
@@ -66,6 +68,11 @@ class Action:
 
     def options(self):
         return {}
+
+    def prepare(self, parent, options):
+        """Виконується в потоці інтерфейсу ПЕРЕД запуском (діалоги встановлення
+        компонентів тощо). False - запуск скасовано."""
+        return True
 
     def run(self, ctx):
         raise NotImplementedError
@@ -507,6 +514,110 @@ class ConvertAction(Action):
         return outs
 
 
+class OcrAction(Action):
+    id = "ocr"
+    title = "Розпізнати текст"
+    group = "Текст"
+    hint = ("OCR: робить зі скану PDF із виділюваним текстом (текстовий шар). "
+            "За бажанням додатково зберігає текст у DOCX/TXT.")
+    suffix = "_searchable"
+    MAX_DPI = 600
+
+    def accepts(self, files):
+        return _only_pdf(files)
+
+    def build_options(self, parent):
+        from modules.pdf_translator.languages import LANGUAGES
+        w = QtWidgets.QWidget(parent)
+        lay = QtWidgets.QFormLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.lang = QtWidgets.QComboBox()
+        self.lang.addItem("Автовизначення", "auto")
+        self.lang.addItem("Українська + Англійська (змішаний)", "ukr+eng")
+        for lang in LANGUAGES:
+            self.lang.addItem(lang.name, lang.tess)
+        lay.addRow("Мова оригіналу:", self.lang)
+        self.dewarp = QtWidgets.QCheckBox("Виправляти викривлення сторінки")
+        lay.addRow("", self.dewarp)
+        row = QtWidgets.QHBoxLayout()
+        self.chk_docx = QtWidgets.QCheckBox("DOCX")
+        self.chk_txt = QtWidgets.QCheckBox("TXT")
+        row.addWidget(self.chk_docx)
+        row.addWidget(self.chk_txt)
+        row.addStretch()
+        lay.addRow("Текст окремо:", row)
+        return w
+
+    def options(self):
+        formats = set()
+        if self.chk_docx.isChecked():
+            formats.add("docx")
+        if self.chk_txt.isChecked():
+            formats.add("txt")
+        return {"lang": self.lang.currentData(), "dewarp": self.dewarp.isChecked(),
+                "text_formats": formats}
+
+    def prepare(self, parent, options):
+        from modules.pdf_translator.dewarp import _lazy_import_cv2
+        from modules.pdf_translator.tesseract_installer import (
+            ensure_language_data, ensure_tesseract_available)
+        if not ensure_tesseract_available(parent):
+            return False
+        if not ensure_language_data(parent, options["lang"]):
+            return False
+        if options["dewarp"]:
+            try:
+                _lazy_import_cv2()
+            except Exception:
+                options["dewarp"] = False
+                ans = QtWidgets.QMessageBox.warning(
+                    parent, "Випрямлення недоступне",
+                    "Не вдалося увімкнути випрямлення сторінки.\n\nПродовжити без нього?",
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel)
+                return ans == QtWidgets.QMessageBox.Yes
+        return True
+
+    def run(self, ctx):
+        from modules.pdf_translator.pdf_pipeline import ProcessingCancelled, process_pdf
+        o = ctx.options
+        total_pages = sum(max(f.pages, 1) for f in ctx.files)
+        done_pages = 0
+        outs = []
+        for f in ctx.files:
+            if ctx.cancel.is_set():
+                break
+            n_file = max(f.pages, 1)
+            tmp = tempfile.mkdtemp(prefix="pdfm_ocr_")
+
+            def page_cb(page_num, _n, base=done_pages):
+                ctx.progress(base + page_num, total_pages)
+
+            try:
+                ctx.log(f"=== {f.name} ===")
+                saved, _low = process_pdf(
+                    f.path, tmp, self.MAX_DPI, True, [], None, ctx.log, ctx.cancel,
+                    export_text_formats=o["text_formats"], export_original_text=True,
+                    page_progress_fn=page_cb, source_lang=o["lang"], dewarp=o["dewarp"])
+                stem = os.path.splitext(f.name)[0]
+                for s in saved:
+                    s_stem, ext = os.path.splitext(os.path.basename(s))
+                    suffix = s_stem[len(stem):] if s_stem.startswith(stem) else "_" + s_stem
+                    dest = ctx.out_path(f.path, suffix, ext)
+                    shutil.move(s, dest)
+                    outs.append(dest)
+                ctx.log(f"{f.name}: розпізнано")
+            except ProcessingCancelled:
+                ctx.log("Скасовано.")
+                break
+            except Exception as e:
+                ctx.log(f"[ПОМИЛКА] {f.name}: {e}")
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+            done_pages += n_file
+            ctx.progress(done_pages, total_pages)
+        return outs
+
+
 def default_actions():
     return [CompressAction(), MergeAction(), SplitAction(), RotateAction(), CropAction(),
-            ConvertAction()]
+            ConvertAction(), OcrAction()]

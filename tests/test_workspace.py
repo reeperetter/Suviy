@@ -472,7 +472,7 @@ def test_preview_shows_xlsx_docx_pptx_and_text(qapp, tmp_path):
     from modules.workspace.files import probe
     from modules.workspace.preview import PagePreview
 
-    xlsx = _wide_xlsx(tmp_path / "t.xlsx", 5, 5)
+    _wide_xlsx(tmp_path / "t.xlsx", 5, 5)
     d = docx.Document()
     d.add_paragraph("Привіт, DOCX preview")
     d.save(str(tmp_path / "t.docx"))

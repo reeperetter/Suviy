@@ -374,20 +374,52 @@ def _has_letters(s):
     return any(ch.isalpha() for ch in s)
 
 
+# ------------------------------------------- шляхи з не-ASCII символами --
+def load_spm(model_dir):
+    """Завантажує токенізатор SentencePiece з каталогу моделі.
+
+    На Windows C++-бібліотека SentencePiece не відкриває шляхи з кирилицею
+    (помилка NOT_FOUND, хоча файл є), тому читаємо файл самі і передаємо байти.
+    """
+    import sentencepiece as spm
+
+    with open(os.path.join(model_dir, SPM_NAME), "rb") as f:
+        return spm.SentencePieceProcessor(model_proto=f.read())
+
+
+def ascii_safe_dir(path):
+    """Шлях до каталогу, який точно відкриється нативними бібліотеками.
+
+    CTranslate2 (C++) на Windows також може не відкрити каталог із кирилицею.
+    Для таких шляхів беремо короткий DOS-шлях (8.3), якщо він доступний.
+    Інакше повертаємо шлях без змін.
+    """
+    path = os.fspath(path)
+    if path.isascii() or os.name != "nt":
+        return path
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))
+        if 0 < n < len(buf) and buf.value.isascii():
+            return buf.value
+    except Exception:
+        pass
+    return path
+
+
 # -------------------------------------------------------------- рушій --
 class NllbTranslator:
     """Обгортка CTranslate2 + SentencePiece. Створювати через get_translator()."""
 
     def __init__(self, model_path, threads=None):
         import ctranslate2
-        import sentencepiece as spm
 
-        self.sp = spm.SentencePieceProcessor()
-        self.sp.load(os.path.join(model_path, SPM_NAME))
+        self.sp = load_spm(model_path)
         threads = threads or min(os.cpu_count() or 2, 8)
         logger.info("Завантаження моделі %s, потоків: %s (%s)", model_path, threads, memory_text())
         self.tr = ctranslate2.Translator(
-            model_path, device="cpu", compute_type="int8",
+            ascii_safe_dir(model_path), device="cpu", compute_type="int8",
             inter_threads=1, intra_threads=threads)
         self._lock = threading.Lock()
         logger.info("Модель завантажено (%s)", memory_text())

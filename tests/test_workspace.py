@@ -630,3 +630,25 @@ def test_compress_never_grows_and_keeps_transparency(tmp_path):
         assert len(d) == 2
         smasks = [i[1] for i in d[0].get_images(full=True)]
         assert any(smasks)                                          # прозорість збережено
+
+
+def test_spm_loads_from_non_ascii_dir(tmp_path):
+    """Токенізатор вантажиться зі шляху з кирилицею (на Windows прямий load() падав)."""
+    import io
+
+    import sentencepiece as spm
+
+    from modules.pdf_translator.nllb import SPM_NAME, ascii_safe_dir, load_spm
+
+    corpus = tmp_path / "c.txt"
+    corpus.write_text("\n".join(f"слово{i} word{i} привіт світ hello world" for i in range(300)),
+                      encoding="utf-8")
+    buf = io.BytesIO()
+    spm.SentencePieceTrainer.train(input=str(corpus), model_writer=buf, vocab_size=60,
+                                   model_type="bpe", hard_vocab_limit=False)
+    d = tmp_path / "прпрпрр" / "models"
+    d.mkdir(parents=True)
+    (d / SPM_NAME).write_bytes(buf.getvalue())
+    sp = load_spm(str(d))
+    assert sp.encode("привіт hello", out_type=str)
+    assert ascii_safe_dir(str(d)) == str(d) or ascii_safe_dir(str(d)).isascii()

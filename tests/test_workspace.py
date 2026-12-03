@@ -597,3 +597,36 @@ def test_edit_text_on_rotated_page_and_vertical_text(tmp_path):
                                  "color": r["color"], "rotate": r["rotate"]})
     after = {r["text"]: r["rotate"] for r in ops.extract_regions(pg)}
     assert after == {"Normal LINE": 0, "Vertical TEXT": 90}      # напрямок тексту збережено
+
+
+def test_compress_never_grows_and_keeps_transparency(tmp_path):
+    """Стиснення не збільшує файл і зберігає SMask (прозорість)."""
+    import io
+
+    import pymupdf
+    from PIL import Image
+
+    from modules.pdf_compressor.compressor_core import compress_pdf_file
+
+    rgb = Image.effect_noise((1600, 1200), 80).convert("RGB")
+    buf = io.BytesIO()
+    rgb.save(buf, "PNG")
+    doc = pymupdf.open()
+    for _ in range(2):
+        page = doc.new_page(width=400, height=300)
+        page.insert_image(page.rect, stream=buf.getvalue())      # те саме зображення на 2 сторінках
+    rgba = Image.new("RGBA", (300, 300), (255, 0, 0, 128))
+    rgba.putpixel((5, 5), (0, 0, 255, 30))
+    rb = io.BytesIO()
+    rgba.save(rb, "PNG")
+    doc[0].insert_image(pymupdf.Rect(10, 10, 110, 110), stream=rb.getvalue())   # PNG з альфою -> SMask
+    src = tmp_path / "s.pdf"
+    doc.save(src)
+    for dpi, q in ((200, 85), (100, 45)):
+        out = tmp_path / f"o{dpi}.pdf"
+        before, after = compress_pdf_file(str(src), str(out), dpi, q)
+        assert after <= before
+        d = pymupdf.open(out)
+        assert len(d) == 2
+        smasks = [i[1] for i in d[0].get_images(full=True)]
+        assert any(smasks)                                          # прозорість збережено

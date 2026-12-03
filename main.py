@@ -54,7 +54,7 @@ def main():
     # іконка топлевел-вікна (а не лише QApplication) використовується
     # для кнопки на панелі задач.
     window.setWindowIcon(app_icon)
-    window.show()
+    window.show_initial()
 
     sys.exit(app.exec_())
 

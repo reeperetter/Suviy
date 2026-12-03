@@ -18,12 +18,24 @@ class MainHubWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------ стан вікна --
     def _restore_window_state(self):
+        self._has_saved_geometry = False
         try:
             geometry = app_settings().value("window/geometry")
             if geometry:
-                self.restoreGeometry(geometry)
+                self._has_saved_geometry = bool(self.restoreGeometry(geometry))
         except Exception:
             pass  # пошкоджені налаштування - лишаємо розмір за замовчуванням
+
+    def show_initial(self):
+        """Показує вікно: розгорнутим на весь екран, якщо розмір ще не запамʼятовано.
+
+        Якщо користувач сам змінив розмір (або зняв розгортання), наступного разу
+        вікно відкриється таким, яким його закрили.
+        """
+        if self._has_saved_geometry:
+            self.show()
+        else:
+            self.showMaximized()
 
     def closeEvent(self, event):
         try:

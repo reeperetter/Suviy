@@ -136,3 +136,23 @@ def test_actions_have_icons_and_categories(qapp):
         assert b.property("cat") == GROUP_CATS[a.group]
     assert not page.btn_settings.icon().isNull()
     assert not page.btn_run.icon().isNull()
+
+
+def test_window_opens_maximized_by_default_then_remembers(qapp):
+    import hub_window
+    from modules.common.settings import app_settings
+    app_settings().remove("window/geometry")
+    w = hub_window.MainHubWindow()
+    w.show_initial()
+    assert w.isMaximized()
+    w.close()
+    w2 = hub_window.MainHubWindow()
+    w2.show_initial()
+    assert w2.isMaximized()           # розгорнутий стан запамʼятовано
+    w2.showNormal()
+    w2.resize(1111, 777)
+    w2.close()
+    w3 = hub_window.MainHubWindow()
+    w3.show_initial()
+    assert not w3.isMaximized()
+    app_settings().remove("window/geometry")

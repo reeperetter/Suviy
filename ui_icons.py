@@ -1,8 +1,8 @@
 import math
 from PyQt5 import QtCore, QtGui
-from theme import COLORS
+from theme import CATEGORY_COLORS, COLORS
 
-def create_vector_icon(icon_type: str, color: str = None, size: int = 32) -> QtGui.QIcon:
+def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtGui.QIcon:
     """Генерує векторні іконки через QPainter для стабільного відображення на всіх ОС.
 
     Якщо color не задано - використовується фірмовий акцентний колір
@@ -14,6 +14,7 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 32) -> QtG
     pix.fill(QtCore.Qt.transparent)
     p = QtGui.QPainter(pix)
     p.setRenderHint(QtGui.QPainter.Antialiasing)
+    p.scale(size / 32.0, size / 32.0)   # усі координати нижче - у сітці 32x32
 
     main_color = QtGui.QColor(color)
     pen = QtGui.QPen(main_color, 2.5, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
@@ -207,5 +208,116 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 32) -> QtG
             p.drawLine(QtCore.QPointF(16 + 9 * math.cos(ang), 16 + 9 * math.sin(ang)),
                        QtCore.QPointF(16 + 13 * math.cos(ang), 16 + 13 * math.sin(ang)))
 
+    elif icon_type == "edit":
+        # Олівець
+        path = QtGui.QPainterPath()
+        path.moveTo(6, 26)
+        path.lineTo(7.5, 19.5)
+        path.lineTo(21, 6)
+        path.lineTo(26, 11)
+        path.lineTo(12.5, 24.5)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(18, 9, 23, 14)
+
+    elif icon_type == "add_file":
+        path = QtGui.QPainterPath()
+        path.moveTo(8, 4)
+        path.lineTo(19, 4)
+        path.lineTo(25, 10)
+        path.lineTo(25, 28)
+        path.lineTo(8, 28)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(16, 14, 16, 23)
+        p.drawLine(12, 19, 21, 19)
+
+    elif icon_type == "trash":
+        p.drawLine(6, 9, 26, 9)
+        p.drawLine(12, 9, 12, 6)
+        p.drawLine(12, 6, 20, 6)
+        p.drawLine(20, 6, 20, 9)
+        body = QtGui.QPainterPath()
+        body.moveTo(9, 9)
+        body.lineTo(10, 27)
+        body.lineTo(22, 27)
+        body.lineTo(23, 9)
+        p.drawPath(body)
+        p.drawLine(14, 13, 14, 23)
+        p.drawLine(18, 13, 18, 23)
+
+    elif icon_type == "clear":
+        p.drawLine(8, 8, 24, 24)
+        p.drawLine(24, 8, 8, 24)
+
+    elif icon_type in ("arrow_up", "arrow_down"):
+        up = icon_type == "arrow_up"
+        y0, y1, h = (26, 7, 14) if up else (6, 25, 18)
+        p.drawLine(16, y0, 16, y1)
+        p.drawLine(9, h, 16, y1)
+        p.drawLine(23, h, 16, y1)
+
+    elif icon_type in ("chevron_left", "chevron_right"):
+        left = icon_type == "chevron_left"
+        a, b = (20, 11) if left else (12, 21)
+        p.drawLine(a, 6, b, 16)
+        p.drawLine(b, 16, a, 26)
+
+    elif icon_type in ("zoom_in", "zoom_out"):
+        p.drawEllipse(QtCore.QPointF(14, 14), 8, 8)
+        p.drawLine(20, 20, 27, 27)
+        p.drawLine(10, 14, 18, 14)
+        if icon_type == "zoom_in":
+            p.drawLine(14, 10, 14, 18)
+
+    elif icon_type == "fit":
+        for (x, y, dx, dy) in ((6, 6, 1, 1), (26, 6, -1, 1), (26, 26, -1, -1), (6, 26, 1, -1)):
+            p.drawLine(x, y, x + 6 * dx, y)
+            p.drawLine(x, y, x, y + 6 * dy)
+
+    elif icon_type == "actual":
+        p.drawRoundedRect(6, 6, 20, 20, 3, 3)
+        p.drawLine(13, 12, 16, 9)
+        p.drawLine(16, 9, 16, 23)
+
+    elif icon_type == "back":
+        p.drawLine(26, 16, 7, 16)
+        p.drawLine(14, 9, 7, 16)
+        p.drawLine(14, 23, 7, 16)
+
+    elif icon_type == "undo":
+        p.drawArc(QtCore.QRectF(8, 9, 17, 15), 0, 190 * 16)
+        p.drawLine(8, 16, 4, 12)
+        p.drawLine(8, 16, 12, 12)
+
+    elif icon_type == "check":
+        p.drawLine(7, 17, 13, 23)
+        p.drawLine(13, 23, 25, 9)
+
+    elif icon_type == "download":
+        p.drawLine(16, 5, 16, 20)
+        p.drawLine(9, 13, 16, 20)
+        p.drawLine(23, 13, 16, 20)
+        p.drawLine(6, 25, 26, 25)
+
     p.end()
     return QtGui.QIcon(pix)
+
+
+def action_icon(icon_type, category):
+    """Іконка кнопки дії: кольорова у звичайному стані й біла, коли дія вибрана."""
+    icon = QtGui.QIcon()
+    normal = create_vector_icon(icon_type, CATEGORY_COLORS[category]).pixmap(64, 64)
+    white = create_vector_icon(icon_type, "#FFFFFF").pixmap(64, 64)
+    icon.addPixmap(normal, QtGui.QIcon.Normal, QtGui.QIcon.Off)
+    icon.addPixmap(normal, QtGui.QIcon.Active, QtGui.QIcon.Off)
+    icon.addPixmap(white, QtGui.QIcon.Normal, QtGui.QIcon.On)
+    icon.addPixmap(white, QtGui.QIcon.Active, QtGui.QIcon.On)
+    return icon
+
+
+def set_icon(button, icon_type, color="#FFFFFF", size=18):
+    """Іконка на кнопці (за замовчуванням біла - для кнопок із темним фоном)."""
+    button.setIcon(create_vector_icon(icon_type, color))
+    button.setIconSize(QtCore.QSize(size, size))
+    return button

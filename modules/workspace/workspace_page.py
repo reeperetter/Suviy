@@ -15,6 +15,11 @@ from modules.common.settings import app_settings
 from modules.workspace import actions as actions_mod
 from modules.workspace.files import ALL_EXT, WorkspaceModel
 from modules.workspace.preview import PagePreview
+from theme import COLORS
+from ui_icons import action_icon, create_vector_icon, set_icon
+
+GROUP_CATS = {"Сторінки": "pages", "Вигляд і формат": "format", "Текст": "text"}
+DARK_ICON = "#FFFFFF"   # іконки на кнопках із темним тлом
 
 FILTER = "Підтримувані файли (" + " ".join("*" + e for e in sorted(ALL_EXT)) + ");;Усі файли (*)"
 
@@ -98,34 +103,48 @@ class WorkspacePage(QtWidgets.QWidget):
     # --------------------------------------------------------------- UI --
     def _build(self):
         outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(16, 10, 16, 14)
-        outer.setSpacing(8)
-        top = QtWidgets.QHBoxLayout()
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        bar = QtWidgets.QFrame()
+        bar.setObjectName("TopBar")
+        top = QtWidgets.QHBoxLayout(bar)
+        top.setContentsMargins(14, 8, 14, 8)
+        logo = QtWidgets.QLabel()
+        logo.setPixmap(create_vector_icon("doc", COLORS["accent"]).pixmap(30, 30))
+        top.addWidget(logo)
         title = QtWidgets.QLabel("PDF Manager")
-        title.setObjectName("HomeTitle")
+        title.setObjectName("AppTitle")
         top.addWidget(title)
+        tagline = QtWidgets.QLabel("  обʼєднання, розділення, OCR, переклад, редагування")
+        tagline.setObjectName("AppTagline")
+        top.addWidget(tagline)
         top.addStretch()
-        self.btn_settings = QtWidgets.QPushButton("⚙  Налаштування")
+        self.btn_settings = QtWidgets.QPushButton("Налаштування")
         self.btn_settings.setObjectName("BtnSecondary")
         self.btn_settings.setToolTip("Налаштування (Ctrl+,)")
+        set_icon(self.btn_settings, "settings", DARK_ICON)
         self.btn_settings.clicked.connect(self.settings_requested.emit)
         top.addWidget(self.btn_settings)
-        outer.addLayout(top)
+        outer.addWidget(bar)
         split = QtWidgets.QSplitter()
         split.setChildrenCollapsible(False)
-        outer.addWidget(split, 1)
+        body = QtWidgets.QVBoxLayout()
+        body.setContentsMargins(16, 10, 16, 14)
+        body.addWidget(split, 1)
+        outer.addLayout(body, 1)
 
         # --- ліва панель: файли
         left = QtWidgets.QWidget()
         ll = QtWidgets.QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 8, 0)
-        left.setMinimumWidth(350)
+        left.setMinimumWidth(420)
         row = QtWidgets.QHBoxLayout()
-        for text, slot, name in (("Додати файли…", self.add_files_dialog, "BtnPrimary"),
-                                 ("Додати теку…", self.add_folder_dialog, "BtnSecondary"),
-                                 ("Сканувати…", self.open_scan, "BtnSecondary")):
+        for text, slot, name, icon in (("Додати файли…", self.add_files_dialog, "BtnPrimary", "add_file"),
+                                       ("Додати теку…", self.add_folder_dialog, "BtnSecondary", "folder"),
+                                       ("Сканувати…", self.open_scan, "BtnSecondary", "scan")):
             b = QtWidgets.QPushButton(text)
             b.setObjectName(name)
+            set_icon(b, icon, "#FFFFFF" if name == "BtnPrimary" else DARK_ICON)
             b.clicked.connect(slot)
             row.addWidget(b)
         ll.addLayout(row)
@@ -134,12 +153,14 @@ class WorkspacePage(QtWidgets.QWidget):
         self.list.itemSelectionChanged.connect(self._selection_changed)
         ll.addWidget(self.list, 1)
         tools = QtWidgets.QHBoxLayout()
-        for text, slot, name in (("↑", lambda: self._move(-1), "BtnSecondary"),
-                                 ("↓", lambda: self._move(1), "BtnSecondary"),
-                                 ("Прибрати", self._remove_selected, "BtnDanger"),
-                                 ("Очистити", self.model.clear, "BtnDanger")):
+        for text, slot, name, icon, tip in (("", lambda: self._move(-1), "BtnSecondary", "arrow_up", "Вгору"),
+                                            ("", lambda: self._move(1), "BtnSecondary", "arrow_down", "Вниз"),
+                                            ("Прибрати", self._remove_selected, "BtnDanger", "trash", "Прибрати вибрані"),
+                                            ("Очистити", self.model.clear, "BtnDanger", "clear", "Очистити список")):
             b = QtWidgets.QPushButton(text)
             b.setObjectName(name)
+            b.setToolTip(tip)
+            set_icon(b, icon, DARK_ICON if name == "BtnSecondary" else "#FFFFFF")
             b.clicked.connect(slot)
             tools.addWidget(b)
         ll.addLayout(tools)
@@ -158,23 +179,44 @@ class WorkspacePage(QtWidgets.QWidget):
         self.actions_box = QtWidgets.QGroupBox("Дія")
         al = QtWidgets.QVBoxLayout(self.actions_box)
         grid = QtWidgets.QGridLayout()
-        grid.setSpacing(8)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
         self.action_group = QtWidgets.QButtonGroup(self)
         self.action_group.setExclusive(True)
         self.action_buttons = {}
         cols = 3
-        for i, a in enumerate(self.actions):
-            b = QtWidgets.QPushButton(a.title)
-            b.setCheckable(True)
-            b.setObjectName("BtnSecondary")
-            b.setMinimumHeight(36)
-            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-            if i < 9:
-                b.setToolTip(f"{a.title} (Ctrl+{i + 1})")
-            self.action_group.addButton(b)
-            self.action_buttons[a.id] = b
-            b.clicked.connect(lambda _=False, act=a: self._select_action(act))
-            grid.addWidget(b, i // cols, i % cols)
+        row_i = 0
+        groups = []
+        for a in self.actions:
+            if not groups or groups[-1][0] != a.group:
+                groups.append((a.group, []))
+            groups[-1][1].append(a)
+        index = {a.id: i for i, a in enumerate(self.actions)}
+        for gname, acts in groups:
+            cat = GROUP_CATS.get(gname, "format")
+            cap = QtWidgets.QLabel(gname.upper())
+            cap.setObjectName("GroupCaption")
+            cap.setProperty("cat", cat)
+            grid.addWidget(cap, row_i, 0, 1, cols)
+            row_i += 1
+            for k, a in enumerate(acts):
+                b = QtWidgets.QPushButton(a.title)
+                b.setCheckable(True)
+                b.setObjectName("ActionBtn")
+                b.setProperty("cat", cat)
+                if a.icon:
+                    b.setIcon(action_icon(a.icon, cat))
+                    b.setIconSize(QtCore.QSize(22, 22))
+                b.setMinimumHeight(38)
+                b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+                i = index[a.id]
+                if i < 9:
+                    b.setToolTip(f"{a.title} (Ctrl+{i + 1})")
+                self.action_group.addButton(b)
+                self.action_buttons[a.id] = b
+                b.clicked.connect(lambda _=False, act=a: self._select_action(act))
+                grid.addWidget(b, row_i, k % cols)
+            row_i += 1
         for c in range(cols):
             grid.setColumnStretch(c, 1)
         al.addLayout(grid)
@@ -192,9 +234,11 @@ class WorkspacePage(QtWidgets.QWidget):
         outrow.addWidget(self.out_label, 1)
         b1 = QtWidgets.QPushButton("Змінити…")
         b1.setObjectName("BtnSecondary")
+        set_icon(b1, "folder", DARK_ICON, 16)
         b1.clicked.connect(self._choose_out_dir)
         b2 = QtWidgets.QPushButton("Поруч з оригіналом")
         b2.setObjectName("BtnSecondary")
+        set_icon(b2, "home", DARK_ICON, 16)
         b2.clicked.connect(lambda: self._set_out_dir(""))
         outrow.addWidget(b1)
         outrow.addWidget(b2)
@@ -202,10 +246,12 @@ class WorkspacePage(QtWidgets.QWidget):
         run = QtWidgets.QHBoxLayout()
         self.btn_run = QtWidgets.QPushButton("Виконати")
         self.btn_run.setObjectName("BtnPrimary")
+        set_icon(self.btn_run, "play", "#FFFFFF", 20)
         self.btn_run.setMinimumHeight(36)
         self.btn_run.clicked.connect(self.run_action)
         self.btn_cancel = QtWidgets.QPushButton("Скасувати")
         self.btn_cancel.setObjectName("BtnDanger")
+        set_icon(self.btn_cancel, "stop", "#FFFFFF", 18)
         self.btn_cancel.setVisible(False)
         self.btn_cancel.clicked.connect(self._cancel.set)
         run.addWidget(self.btn_run, 1)

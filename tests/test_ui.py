@@ -43,15 +43,15 @@ def test_shortcuts_select_actions_and_open_file_dialog(qapp, make_pdf, monkeypat
     pg.add_paths([make_pdf("a.pdf", 2), make_pdf("b.pdf", 2, folder="b")])
     pg._select_rows([0, 1])
     w.go_to_module(1)
-    w.shortcuts["Ctrl+2"].activated.emit()           # 2-га дія - «Об'єднати»
+    w.shortcuts["Ctrl+1"].activated.emit()           # 1-ша дія - «Об'єднати»
     assert w.stack.currentIndex() == 0 and pg.current.id == "merge"
     assert pg.action_buttons["merge"].isChecked()
-    w.shortcuts["Ctrl+2"].activated.emit()           # повтор нічого не ламає
+    w.shortcuts["Ctrl+1"].activated.emit()           # повтор нічого не ламає
     assert pg.current.id == "merge" and pg.action_buttons["merge"].isChecked()
     pg._select_rows([0])
-    w.shortcuts["Ctrl+3"].activated.emit()           # «Розділити» доступне для одного PDF
+    w.shortcuts["Ctrl+2"].activated.emit()           # «Розділити» доступне для одного PDF
     assert pg.current.id == "split"
-    w.shortcuts["Ctrl+2"].activated.emit()           # «Об'єднати» для одного файлу недоступне
+    w.shortcuts["Ctrl+1"].activated.emit()           # «Об'єднати» для одного файлу недоступне
     assert pg.current.id == "split"
 
     calls = []
@@ -123,3 +123,16 @@ def test_settings_translation_selftest(qapp, monkeypatch, tmp_path):
     page._test_nllb()
     assert shown and "ukr_Cyrl → eng_Latn" in shown[0] and "[eng_Latn->ukr_Cyrl]" in shown[0]
     assert threading.active_count() >= 1
+
+
+def test_actions_have_icons_and_categories(qapp):
+    from modules.workspace.workspace_page import GROUP_CATS, WorkspacePage
+    page = WorkspacePage()
+    for a in page.actions:
+        assert a.icon, a.id
+        assert a.group in GROUP_CATS, a.id
+        b = page.action_buttons[a.id]
+        assert not b.icon().isNull()
+        assert b.property("cat") == GROUP_CATS[a.group]
+    assert not page.btn_settings.icon().isNull()
+    assert not page.btn_run.icon().isNull()

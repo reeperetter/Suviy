@@ -93,6 +93,14 @@ COLORS = {
 }
 
 
+# Кольори категорій дій: за ними кнопки згруповані за призначенням.
+CATEGORY_COLORS = {
+    "pages": "#3A6EA5",    # сторінки: об'єднати, розділити, повернути
+    "format": "#2F8089",   # вигляд і формат: обрізати, стиснути, конвертувати
+    "text": "#7B4B94",     # текст: редагувати, розпізнати, перекласти
+}
+
+
 def accent_qcolor(alpha=255):
     """QColor фірмового акцентного кольору - для ручного малювання
     (QPainter, QGraphicsScene, рамки виділення тощо), щоб модулі не
@@ -246,6 +254,69 @@ STYLESHEET = f"""
         background-color: {COLORS['secondary_border']};
         color: {COLORS['input_bg']};
     }}
+    QFrame#TopBar {{
+        background-color: {COLORS['panel_bg']};
+        border-bottom: 1px solid {COLORS['panel_border']};
+    }}
+    QFrame#TopBar QLabel {{
+        background: transparent;
+    }}
+    QLabel#AppTitle {{
+        font-size: 19px;
+        font-weight: 800;
+        color: {COLORS['accent']};
+    }}
+    QLabel#AppTagline {{
+        color: {COLORS['text_muted']};
+        font-size: 12px;
+    }}
+    QLabel#GroupCaption {{
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1px;
+        padding-top: 4px;
+        background: transparent;
+    }}
+    QPushButton#ActionBtn {{
+        background-color: {COLORS['input_bg']};
+        color: {COLORS['text_strong']};
+        border: 1px solid {COLORS['panel_border']};
+        border-left: 5px solid {COLORS['secondary']};
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-weight: 700;
+        text-align: left;
+    }}
+    QPushButton#ActionBtn:hover {{
+        background-color: {COLORS['bg']};
+    }}
+    QPushButton#ActionBtn:disabled {{
+        background-color: {COLORS['panel_bg']};
+        color: {COLORS['text_faint']};
+        border-color: {COLORS['panel_border']};
+        border-left-color: {COLORS['panel_border']};
+    }}
+    QPushButton#ActionBtn[cat="pages"] {{ border-left-color: {CATEGORY_COLORS['pages']}; }}
+    QPushButton#ActionBtn[cat="pages"]:checked {{
+        background-color: {CATEGORY_COLORS['pages']};
+        border-color: {CATEGORY_COLORS['pages']};
+        color: {COLORS['text_on_accent']};
+    }}
+    QLabel#GroupCaption[cat="pages"] {{ color: {CATEGORY_COLORS['pages']}; }}
+    QPushButton#ActionBtn[cat="format"] {{ border-left-color: {CATEGORY_COLORS['format']}; }}
+    QPushButton#ActionBtn[cat="format"]:checked {{
+        background-color: {CATEGORY_COLORS['format']};
+        border-color: {CATEGORY_COLORS['format']};
+        color: {COLORS['text_on_accent']};
+    }}
+    QLabel#GroupCaption[cat="format"] {{ color: {CATEGORY_COLORS['format']}; }}
+    QPushButton#ActionBtn[cat="text"] {{ border-left-color: {CATEGORY_COLORS['text']}; }}
+    QPushButton#ActionBtn[cat="text"]:checked {{
+        background-color: {CATEGORY_COLORS['text']};
+        border-color: {CATEGORY_COLORS['text']};
+        color: {COLORS['text_on_accent']};
+    }}
+    QLabel#GroupCaption[cat="text"] {{ color: {CATEGORY_COLORS['text']}; }}
 
     /* ---- Поля вводу / списки / таблиці ---- */
     QListWidget, QGraphicsView, QLineEdit, QComboBox, QTextEdit,

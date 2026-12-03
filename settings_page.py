@@ -9,6 +9,7 @@ from modules.common.settings import app_settings
 from modules.pdf_translator import nllb, tesseract_setup
 from modules.common.progress_task import run_with_progress
 from modules.pdf_translator.nllb_installer import ensure_translation_model
+from ui_icons import set_icon
 
 
 def _dir_size(path):
@@ -57,8 +58,9 @@ class SettingsPage(QtWidgets.QWidget):
         outer.setSpacing(16)
 
         head = QtWidgets.QHBoxLayout()
-        self.btn_back = QtWidgets.QPushButton("←  Назад")
+        self.btn_back = QtWidgets.QPushButton("Назад")
         self.btn_back.setObjectName("BtnSecondary")
+        set_icon(self.btn_back, "back")
         self.btn_back.setToolTip("Повернутися до файлів і дій (Esc)")
         self.btn_back.clicked.connect(self.back_requested.emit)
         head.addWidget(self.btn_back)
@@ -118,15 +120,18 @@ class SettingsPage(QtWidgets.QWidget):
         sec.addWidget(self.nllb_status)
         row = QtWidgets.QHBoxLayout()
         self.btn_nllb_download = QtWidgets.QPushButton("Завантажити модель")
+        set_icon(self.btn_nllb_download, "download")
         self.btn_nllb_download.setObjectName("BtnPrimary")
         self.btn_nllb_download.clicked.connect(self._download_nllb)
         btn_open = QtWidgets.QPushButton("Відкрити теку")
+        set_icon(btn_open, "folder")
         btn_open.setObjectName("BtnSecondary")
         btn_open.clicked.connect(self._open_nllb_dir)
         self.btn_nllb_test = QtWidgets.QPushButton("Перевірити переклад")
         self.btn_nllb_test.setObjectName("BtnSecondary")
         self.btn_nllb_test.clicked.connect(self._test_nllb)
         self.btn_nllb_delete = QtWidgets.QPushButton("Видалити модель")
+        set_icon(self.btn_nllb_delete, "trash")
         self.btn_nllb_delete.setObjectName("BtnDanger")
         self.btn_nllb_delete.clicked.connect(self._delete_nllb)
         for b in (self.btn_nllb_download, self.btn_nllb_test, btn_open, self.btn_nllb_delete):
@@ -135,6 +140,7 @@ class SettingsPage(QtWidgets.QWidget):
         sec.addLayout(row)
         row = QtWidgets.QHBoxLayout()
         btn_log = QtWidgets.QPushButton("Відкрити теку журналів")
+        set_icon(btn_log, "folder")
         btn_log.setObjectName("BtnSecondary")
         btn_log.clicked.connect(lambda: _open_dir(crashlog.log_dir()))
         row.addWidget(btn_log)

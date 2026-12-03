@@ -23,6 +23,7 @@ from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
 from modules.workspace import ops
+from ui_icons import set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
 
@@ -52,6 +53,7 @@ class Action:
     id = ""
     title = ""
     group = ""
+    icon = ""
     hint = ""
     suffix = ""
 
@@ -95,7 +97,8 @@ def _only_pdf(files, minimum=1):
 class CompressAction(Action):
     id = "compress"
     title = "Стиснути"
-    group = "Розмір"
+    group = "Вигляд і формат"
+    icon = "compress"
     hint = "Зменшує розмір PDF перекодуванням зображень (скани, фото)."
     suffix = "_compressed"
 
@@ -139,6 +142,7 @@ class MergeAction(Action):
     id = "merge"
     title = "Об'єднати"
     group = "Сторінки"
+    icon = "merge"
     hint = "Склеює вибрані PDF в один у порядку списку (порядок можна змінити стрілками)."
     suffix = "_merged"
 
@@ -166,6 +170,7 @@ class SplitAction(Action):
     id = "split"
     title = "Розділити"
     group = "Сторінки"
+    icon = "split"
     hint = "Розбиває PDF на частини: по сторінках, по N, за діапазонами чи закладками."
     suffix = ""
 
@@ -227,6 +232,7 @@ class RotateAction(Action):
     id = "rotate"
     title = "Повернути"
     group = "Сторінки"
+    icon = "rotate"
     hint = "Повертає сторінки; результат одразу видно на перегляді."
     suffix = "_rotated"
 
@@ -301,7 +307,8 @@ class RotateAction(Action):
 class CropAction(Action):
     id = "crop"
     title = "Обрізати"
-    group = "Сторінки"
+    group = "Вигляд і формат"
+    icon = "crop"
     hint = ("Намалюйте рамку на перегляді (її можна рухати й тягнути за кути та краї). "
             "Усе поза рамкою буде обрізано на всіх сторінках вибраних файлів.")
     suffix = "_cropped"
@@ -324,6 +331,7 @@ class CropAction(Action):
         self.info = QtWidgets.QLabel("Рамку ще не задано.")
         reset = QtWidgets.QPushButton("Скинути рамку")
         reset.setObjectName("BtnSecondary")
+        set_icon(reset, "clear")
         reset.clicked.connect(lambda: self._preview.clear_crop())
         lay.addWidget(self.info, 1)
         lay.addWidget(reset)
@@ -387,7 +395,8 @@ def convert_targets_for(wf):
 class ConvertAction(Action):
     id = "convert"
     title = "Конвертувати"
-    group = "Формат"
+    group = "Вигляд і формат"
+    icon = "convert"
     hint = ("PDF ↔ Word/PowerPoint/Excel/текст/зображення; зображення, документи Office "
             "і текст → PDF.")
 
@@ -580,6 +589,7 @@ class OcrAction(Action):
     id = "ocr"
     title = "Розпізнати текст"
     group = "Текст"
+    icon = "ocr"
     hint = ("OCR: робить зі скану PDF із виділюваним текстом (текстовий шар). "
             "За бажанням додатково зберігає текст у DOCX/TXT.")
     suffix = "_searchable"
@@ -650,6 +660,7 @@ class TranslateAction(Action):
     id = "translate"
     title = "Перекласти"
     group = "Текст"
+    icon = "translate"
     hint = ("Офлайн-переклад PDF зі збереженням макета (скан розпізнається автоматично). "
             "Один результат на кожну мову: <ім'я>_<мова>.pdf.")
     MAX_DPI = 600
@@ -684,9 +695,11 @@ class TranslateAction(Action):
         self.extra = [c for c in saved.split(",") if c in BY_ISO]
         self.btn_extra = QtWidgets.QPushButton()
         self.btn_extra.setObjectName("BtnSecondary")
+        set_icon(self.btn_extra, "translate")
         self.btn_extra.clicked.connect(self._choose_extra)
         self.btn_glossary = QtWidgets.QPushButton("Глосарій (не перекладати)…")
         self.btn_glossary.setObjectName("BtnSecondary")
+        set_icon(self.btn_glossary, "doc")
         self.btn_glossary.clicked.connect(self._edit_glossary)
         brow = QtWidgets.QHBoxLayout()
         brow.addWidget(self.btn_extra)
@@ -792,6 +805,7 @@ class EditTextAction(Action):
     id = "edit"
     title = "Редагувати текст"
     group = "Текст"
+    icon = "edit"
     hint = ("Клацніть на текст у перегляді, виправте його праворуч і натисніть «Застосувати» - "
             "правка одразу видна. «Виконати» збереже новий PDF. Шрифт підбирається найближчий "
             "до оригіналу (вбудований у файл шрифт повторно використати не вдається).")
@@ -900,13 +914,16 @@ class EditTextAction(Action):
         brow = QtWidgets.QHBoxLayout()
         self.btn_apply = QtWidgets.QPushButton("Застосувати")
         self.btn_apply.setObjectName("BtnPrimary")
+        set_icon(self.btn_apply, "check")
         self.btn_apply.setEnabled(False)
         self.btn_apply.clicked.connect(self.apply_edit)
         self.btn_undo = QtWidgets.QPushButton("Відмінити останню")
         self.btn_undo.setObjectName("BtnSecondary")
+        set_icon(self.btn_undo, "undo")
         self.btn_undo.clicked.connect(self.undo_last)
         self.btn_reset = QtWidgets.QPushButton("Скинути всі")
         self.btn_reset.setObjectName("BtnDanger")
+        set_icon(self.btn_reset, "clear")
         self.btn_reset.clicked.connect(self.reset_edits)
         for b in (self.btn_apply, self.btn_undo, self.btn_reset):
             brow.addWidget(b)
@@ -1063,5 +1080,7 @@ class EditTextAction(Action):
 
 
 def default_actions():
-    return [CompressAction(), MergeAction(), SplitAction(), RotateAction(), CropAction(),
-            EditTextAction(), ConvertAction(), OcrAction(), TranslateAction()]
+    # порядок = порядок кнопок у сітці й швидких клавіш Ctrl+1…9 (по три в категорії)
+    return [MergeAction(), SplitAction(), RotateAction(),
+            CropAction(), CompressAction(), ConvertAction(),
+            EditTextAction(), OcrAction(), TranslateAction()]

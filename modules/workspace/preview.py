@@ -10,6 +10,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.crashlog import logger
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_TEXT
+from ui_icons import set_icon
 
 
 class _ConvertBridge(QtCore.QObject):
@@ -308,23 +309,25 @@ class PagePreview(QtWidgets.QWidget):
         bar = QtWidgets.QHBoxLayout()
         bar.setSpacing(6)
 
-        def small(text, tip, slot, width=36):
+        def small(text, tip, slot, width=36, icon=None):
             b = QtWidgets.QPushButton(text)
             b.setObjectName("BtnSecondary")
             b.setToolTip(tip)
             b.setFixedWidth(width)
             b.clicked.connect(slot)
+            if icon:
+                set_icon(b, icon)
             return b
 
-        self.btn_out = small("−", "Зменшити (колесо миші)", lambda: self.zoom_by(1 / 1.25))
+        self.btn_out = small("", "Зменшити (колесо миші)", lambda: self.zoom_by(1 / 1.25), 40, "zoom_out")
         self.zoom_label = QtWidgets.QLabel("")
         self.zoom_label.setMinimumWidth(48)
         self.zoom_label.setAlignment(QtCore.Qt.AlignCenter)
-        self.btn_in = small("+", "Збільшити (колесо миші)", lambda: self.zoom_by(1.25))
-        self.btn_fit = small("По вікну", "Показати сторінку цілком (подвійний клік)", self.fit_to_window, 84)
-        self.btn_100 = small("100%", "Реальний розмір", self.actual_size, 56)
-        self.btn_prev = small("◀", "Попередня сторінка", lambda: self.goto(self.page - 1), 44)
-        self.btn_next = small("▶", "Наступна сторінка", lambda: self.goto(self.page + 1), 44)
+        self.btn_in = small("", "Збільшити (колесо миші)", lambda: self.zoom_by(1.25), 40, "zoom_in")
+        self.btn_fit = small("По вікну", "Показати сторінку цілком (подвійний клік)", self.fit_to_window, 104, "fit")
+        self.btn_100 = small("100%", "Реальний розмір", self.actual_size, 78, "actual")
+        self.btn_prev = small("", "Попередня сторінка", lambda: self.goto(self.page - 1), 44, "chevron_left")
+        self.btn_next = small("", "Наступна сторінка", lambda: self.goto(self.page + 1), 44, "chevron_right")
         self.label = QtWidgets.QLabel("")
         self.label.setAlignment(QtCore.Qt.AlignCenter)
         self.label.setMinimumWidth(90)

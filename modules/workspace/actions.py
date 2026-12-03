@@ -891,7 +891,7 @@ class EditTextAction(Action):
         self.info.setWordWrap(True)
         lay.addWidget(self.info)
         self.text_edit = QtWidgets.QPlainTextEdit()
-        self.text_edit.setFixedHeight(84)
+        self.text_edit.setFixedHeight(64)
         self.text_edit.setEnabled(False)
         lay.addWidget(self.text_edit)
         frow = QtWidgets.QHBoxLayout()
@@ -907,6 +907,10 @@ class EditTextAction(Action):
         self.align = QtWidgets.QComboBox()
         for v, t in ((0, "Ліворуч"), (1, "По центру"), (2, "Праворуч")):
             self.align.addItem(t, v)
+        for cb in (self.font_combo, self.align, self.mode):
+            cb.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(8)
+        self.font_combo.setMinimumContentsLength(12)
         for wdg in (self.font_combo, self.size_spin, self.bold, self.italic, self.align):
             frow.addWidget(wdg)
             wdg.setEnabled(False)
@@ -917,11 +921,11 @@ class EditTextAction(Action):
         set_icon(self.btn_apply, "check")
         self.btn_apply.setEnabled(False)
         self.btn_apply.clicked.connect(self.apply_edit)
-        self.btn_undo = QtWidgets.QPushButton("Відмінити останню")
+        self.btn_undo = QtWidgets.QPushButton("Відмінити")
         self.btn_undo.setObjectName("BtnSecondary")
         set_icon(self.btn_undo, "undo")
         self.btn_undo.clicked.connect(self.undo_last)
-        self.btn_reset = QtWidgets.QPushButton("Скинути всі")
+        self.btn_reset = QtWidgets.QPushButton("Скинути")
         self.btn_reset.setObjectName("BtnDanger")
         set_icon(self.btn_reset, "clear")
         self.btn_reset.clicked.connect(self.reset_edits)

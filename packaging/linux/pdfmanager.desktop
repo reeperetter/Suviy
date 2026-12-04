@@ -7,3 +7,4 @@ Icon=pdfmanager
 Terminal=false
 Categories=Office;Utility;
 MimeType=application/pdf;
+StartupWMClass=PDFManager

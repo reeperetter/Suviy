@@ -14,6 +14,8 @@ extproc.install()
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from hub_window import MainHubWindow
+from modules.common import desktop_integration
+from modules.common.settings import app_settings
 from ui_icons import create_vector_icon
 from theme import apply_theme, COLORS
 
@@ -25,6 +27,7 @@ from theme import apply_theme, COLORS
 # додається через --add-data у build.yml - це вже зроблено).
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 APP_ICON_PATH = os.path.join(SCRIPT_DIR, "PDFManager.ico")
+APP_ICON_PNG = os.path.join(SCRIPT_DIR, "PDFManager.png")
 
 
 def load_app_icon():
@@ -35,15 +38,45 @@ def load_app_icon():
     або забув --add-data у build.yml), не падаємо, а повертаємось до
     попередньої векторної іконки, щоб застосунок все одно запускався.
     """
-    if os.path.isfile(APP_ICON_PATH):
-        icon = QtGui.QIcon(APP_ICON_PATH)
-        if not icon.isNull():
-            return icon
+    for path in (APP_ICON_PATH, APP_ICON_PNG):   # .ico, а якщо Qt не читає - PNG
+        if os.path.isfile(path):
+            icon = QtGui.QIcon(path)
+            if not icon.isNull():
+                return icon
     return create_vector_icon("ocr", color=COLORS["accent"], size=64)
+
+
+def offer_desktop_integration(window):
+    """AppImage сам себе не реєструє в системі: пропонуємо ярлик з іконкою (раз)."""
+    exe = desktop_integration.appimage_path()
+    if not exe:
+        return
+    settings = app_settings()
+    try:
+        if desktop_integration.is_integrated():
+            if not desktop_integration.is_integrated(exe):      # файл перенесли - оновлюємо мовчки
+                desktop_integration.integrate(exe)
+            return
+        if str(settings.value("desktop/integration_asked", False)).lower() in ("true", "1"):
+            return
+        settings.setValue("desktop/integration_asked", True)
+        answer = QtWidgets.QMessageBox.question(
+            window, "Ярлик програми",
+            "Додати PDF Manager в меню програм (з іконкою)?\n\n"
+            "Без цього система показує стандартну іконку на панелі задач. "
+            "Створюється лише ярлик у вашій домашній теці; прибрати його можна "
+            "в Налаштуваннях або видаленням файлу pdfmanager.desktop.")
+        if answer == QtWidgets.QMessageBox.Yes:
+            desktop_integration.integrate(exe)
+    except Exception:
+        crashlog.logger.exception("Інтеграція з робочим столом")
 
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    if sys.platform.startswith("linux"):
+        # Wayland зіставляє вікно з ярликом (.desktop) за цим іменем -> правильна іконка.
+        app.setDesktopFileName(desktop_integration.APP_ID)
     apply_theme(app)
 
     app_icon = load_app_icon()
@@ -58,6 +91,7 @@ def main():
     # Тиха перевірка оновлень (раз на добу, якщо не вимкнено в налаштуваннях):
     # лише сповіщення, без жодних дій без згоди користувача.
     QtCore.QTimer.singleShot(2500, window.updater.check)
+    QtCore.QTimer.singleShot(800, lambda: offer_desktop_integration(window))
 
     sys.exit(app.exec_())
 

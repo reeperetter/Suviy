@@ -9,17 +9,10 @@ mkdir -p AppDir/usr/lib/pdfmanager
 cp -a dist/PDFManager/. AppDir/usr/lib/pdfmanager/
 cp packaging/linux/AppRun AppDir/AppRun
 chmod +x AppDir/AppRun
-cp packaging/linux/PDFManager.desktop AppDir/PDFManager.desktop
+cp packaging/linux/pdfmanager.desktop AppDir/pdfmanager.desktop
 
-# Іконка PNG з найбільшого кадру .ico
-${PYTHON:-python3} - <<'PY'
-from PIL import Image
-im = Image.open("PDFManager.ico")
-sizes = sorted(im.ico.sizes()) if hasattr(im, "ico") else [im.size]
-im.size = sizes[-1]
-im.load()
-im.convert("RGBA").resize((256, 256)).save("AppDir/pdfmanager.png")
-PY
+# Іконка (PNG 256x256 лежить у корені репозиторію)
+cp PDFManager.png AppDir/pdfmanager.png
 
 if [ ! -x appimagetool ]; then
   curl -fsSL -o appimagetool \

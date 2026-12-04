@@ -262,6 +262,7 @@ jobs:
         run: |
           uv run --with pyinstaller pyinstaller --onedir --windowed --name PDFManager \
             --add-data "PDFManager.ico:." \
+            --add-data "PDFManager.png:." \
             --add-data "DejaVuSans.ttf:modules/pdf_translator" \
             --add-data "modules/pdf_translator/installers:modules/pdf_translator/installers" \
             --collect-all ctranslate2 --collect-all sentencepiece \
@@ -288,7 +289,7 @@ jobs:
 
       - name: Build AppImage and portable zip
         run: |
-          PYTHON="uv run python" bash packaging/linux/build_appimage.sh
+          bash packaging/linux/build_appimage.sh
           mkdir -p release
           mv PDFManager-x86_64.AppImage release/
           (cd dist && zip -qr ../release/PDFManager-linux-portable.zip PDFManager)

@@ -3,8 +3,9 @@ import os
 import tempfile
 import threading
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
+from modules.common import opener
 from modules.common.progress_task import run_with_progress
 from modules.common.settings import app_settings
 from modules.updater import core
@@ -64,7 +65,7 @@ class UpdateController(QtCore.QObject):
     # ---------------------------------------------------- встановлення --
     def open_release_page(self, rel=None):
         rel = rel or self.release
-        QtGui.QDesktopServices.openUrl(QtCore.QUrl(rel.page_url if rel else core.RELEASES_URL))
+        opener.open_url(rel.page_url if rel else core.RELEASES_URL)
 
     def install(self, rel, parent_widget):
         """Завантажує й ставить оновлення (лише після натискання користувачем)."""

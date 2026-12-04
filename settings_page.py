@@ -2,13 +2,14 @@
 import os
 import shutil
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from modules.common import crashlog
 from modules.common.settings import app_settings
 from modules.pdf_translator import nllb, tesseract_setup
 from modules.common.progress_task import run_with_progress
 from modules.pdf_translator.nllb_installer import ensure_translation_model
+from modules.common import desktop_integration, opener
 from modules.updater import core as update_core
 from ui_icons import set_icon
 from version import __version__
@@ -25,9 +26,13 @@ def _dir_size(path):
     return total
 
 
-def _open_dir(path):
+def _open_dir(path, parent=None):
+    """Відкриває теку в провіднику; якщо система не змогла - показує шлях."""
     os.makedirs(path, exist_ok=True)
-    QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
+    if not opener.open_path(path):
+        QtWidgets.QMessageBox.information(
+            parent, "Відкрити теку",
+            f"Не вдалося відкрити теку автоматично. Вона тут:\n{path}")
 
 
 class SettingsPage(QtWidgets.QWidget):
@@ -112,6 +117,14 @@ class SettingsPage(QtWidgets.QWidget):
         sec.addLayout(row)
         self.update_status = self._muted("")
         sec.addWidget(self.update_status)
+        if desktop_integration.appimage_path():
+            self.btn_integrate = QtWidgets.QPushButton("Додати ярлик і іконку в меню програм")
+            self.btn_integrate.setObjectName("BtnSecondary")
+            self.btn_integrate.setToolTip(
+                "Створює ярлик у ~/.local/share/applications та іконку, щоб на панелі задач "
+                "і в меню була іконка програми, а не стандартна.")
+            self.btn_integrate.clicked.connect(self._integrate_desktop)
+            sec.addWidget(self.btn_integrate)
 
         # --- OCR ---
         sec = self._section(lay, "Розпізнавання (OCR)")
@@ -171,7 +184,7 @@ class SettingsPage(QtWidgets.QWidget):
         btn_log = QtWidgets.QPushButton("Відкрити теку журналів")
         set_icon(btn_log, "folder")
         btn_log.setObjectName("BtnSecondary")
-        btn_log.clicked.connect(lambda: _open_dir(crashlog.log_dir()))
+        btn_log.clicked.connect(lambda: _open_dir(crashlog.log_dir(), self))
         row.addWidget(btn_log)
         row.addStretch()
         sec.addLayout(row)
@@ -193,7 +206,7 @@ class SettingsPage(QtWidgets.QWidget):
         btn = QtWidgets.QPushButton("Відкрити теку")
         btn.setObjectName("BtnSecondary")
         btn.clicked.connect(
-            lambda: _open_dir(os.path.join(tesseract_setup.USER_TESSDATA_ROOT, "tessdata")))
+            lambda: _open_dir(os.path.join(tesseract_setup.USER_TESSDATA_ROOT, "tessdata"), self))
         row.addWidget(btn)
         row.addStretch()
         sec.addLayout(row)
@@ -228,6 +241,17 @@ class SettingsPage(QtWidgets.QWidget):
     def showEvent(self, event):
         self.refresh()
         super().showEvent(event)
+
+    def _integrate_desktop(self):
+        try:
+            desktop_integration.integrate()
+        except OSError as e:
+            QtWidgets.QMessageBox.warning(self, "Ярлик", f"Не вдалося створити ярлик: {e}")
+            return
+        QtWidgets.QMessageBox.information(
+            self, "Ярлик",
+            "Ярлик додано в меню програм. Щоб іконка зʼявилась на панелі задач, "
+            "перезапустіть програму.")
 
     def set_update_status(self, text):
         self.update_status.setText(text)
@@ -318,7 +342,7 @@ class SettingsPage(QtWidgets.QWidget):
 
     def _open_nllb_dir(self):
         path = nllb.find_model()
-        _open_dir(path if path else os.path.dirname(nllb.download_target()))
+        _open_dir(path if path else os.path.dirname(nllb.download_target()), self)
 
     def _delete_nllb(self):
         path = nllb.find_model()

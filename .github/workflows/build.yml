@@ -1,7 +1,19 @@
-name: Build EXE / Linux binary
+name: Build and release
 
-# Збірка НЕ запускається при кожному push у main: вручну (Actions ->
-# Build EXE / Linux binary -> Run workflow) або при пуші тегу v* (реліз).
+# Збірка НЕ запускається при кожному push у main: вручну (Actions -> Build and
+# release -> Run workflow, артефакти без релізу) або при пуші тегу v* (реліз).
+#
+# Результат релізу (стабільні імена файлів - на них ведуть посилання в README
+# і шукає оновлення сама програма):
+#   PDFManager-Setup.exe             інсталятор Windows (підписаний через SignPath)
+#   PDFManager-windows-portable.zip  портативна збірка Windows
+#   PDFManager-x86_64.AppImage       Linux AppImage (оновлюється з програми)
+#   PDFManager-linux-portable.zip    портативна збірка Linux
+#   SHA256SUMS.txt                   контрольні суми (звіряються при оновленні)
+#
+# Підпис SignPath вмикається автоматично, коли задано:
+#   vars.SIGNPATH_ORGANIZATION_ID, vars.SIGNPATH_PROJECT_SLUG (за замовч. pdf-manager),
+#   secrets.SIGNPATH_API_TOKEN. Без них збірка йде без підпису.
 on:
   push:
     tags: [ 'v*' ]
@@ -17,101 +29,65 @@ on:
           - windows-only
           - linux-only
 
-# Потрібно для softprops/action-gh-release - без цього GITHUB_TOKEN
-# не матиме прав на створення релізу й завантаження файлів до нього.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: windows
-          - os: ubuntu-22.04
-            name: linux
-
-    runs-on: ${{ matrix.os }}
-
+  check-version:
+    name: Тег збігається з version.py
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
     steps:
-      - name: Determine if this platform should build
-        id: check
+      - uses: actions/checkout@v4
+      - name: Compare tag with version.py
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || \
-             [ "${{ inputs.platforms }}" == "both" ] || \
-             { [ "${{ inputs.platforms }}" == "windows-only" ] && [ "${{ matrix.os }}" == "windows-latest" ]; } || \
-             { [ "${{ inputs.platforms }}" == "linux-only" ] && [ "${{ matrix.os }}" == "ubuntu-22.04" ]; }; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
+          VERSION=$(python3 -c "import runpy; print(runpy.run_path('version.py')['__version__'])")
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "Тег ${GITHUB_REF_NAME} не збігається з версією у version.py (v${VERSION})."
+            echo "Змініть version.py і pyproject.toml або перестворіть тег."
+            exit 1
           fi
+          echo "Версія: ${VERSION}"
 
-      - name: Checkout code
-        if: steps.check.outputs.run == 'true'
-        uses: actions/checkout@v4
+  windows:
+    name: Windows (exe, інсталятор, portable)
+    needs: check-version
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'linux-only'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG || 'pdf-manager' }}
+      SIGNPATH_POLICY: ${{ startsWith(github.ref, 'refs/tags/') && 'release-signing' || 'test-signing' }}
+    steps:
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        if: steps.check.outputs.run == 'true'
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          # Фіксуємо версію напряму (а не через .python-version), бо той
-          # файл містить діапазон ">=3.12", який setup-python не розбирає.
+          # Версію фіксуємо напряму: .python-version містить діапазон ">=3.12".
           python-version: '3.12'
 
-      - name: Install uv
-        if: steps.check.outputs.run == 'true'
-        uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@v3
         with:
           enable-cache: true
 
       - name: Configure uv to use system Python
-        if: steps.check.outputs.run == 'true'
         shell: bash
         run: echo "UV_PYTHON_PREFERENCE=only-system" >> "$GITHUB_ENV"
 
-      # PyQt5 на Linux динамічно підвантажує системні бібліотеки X11/OpenGL
-      # навіть просто при імпорті (ще до створення вікна) - без них впаде
-      # і сам PyInstaller під час аналізу залежностей, і зібраний бінарник
-      # під час smoke-тесту нижче.
-      - name: Install Qt runtime libraries (Linux only)
-        if: steps.check.outputs.run == 'true' && matrix.os == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libgl1 libegl1 libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
-
       - name: Install dependencies
-        if: steps.check.outputs.run == 'true'
         run: uv sync
 
-      # ---- Збірка для Windows (.exe) ----
-      # Режим --onedir (а НЕ --onefile): застосунок не повинен бути одним
-      # монолітним файлом. Побічний плюс --onedir: усі бібліотеки (PyQt5,
-      # OpenCV, PyMuPDF, Pillow тощо) лежать окремими файлами в
-      # dist/PDFManager/_internal/ - це дозволяє реально зазирнути туди й
-      # побачити, чи не затягнулись конфліктні версії спільних системних
-      # бібліотек (libjpeg/zlib/libpng), на відміну від --onefile, де все
-      # розпаковується в тимчасову теку й одразу видаляється після виходу.
-      #
-      # DejaVuSans.ttf і modules/pdf_translator/installers кладемо саме в
-      # modules/pdf_translator, бо саме там їх шукає код (BUNDLED_FONT і
-      # tesseract_installer.py - шляхи відносно __file__ свого модуля).
-      #
-      # --icon PDFManager.ico вшиває іконку В САМ .exe-файл - це те, що
-      # видно у провіднику, на панелі задач, на ярлику на стільниці тощо.
-      # --add-data "PDFManager.ico;." кладе той самий файл у корінь
-      # розпакованого бандла (dist/PDFManager/_internal/PDFManager.ico) -
-      # його за рантайму читає main.py (APP_ICON_PATH, поряд із __file__
-      # головного скрипта) для встановлення іконки вікна/панелі задач
-      # всередині самого застосунку. Без цього коду рантайм-іконка
-      # мовчки відкочувалась би до старої векторної.
-      - name: Build EXE (Windows)
-        if: steps.check.outputs.run == 'true' && matrix.os == 'windows-latest'
+      # --onedir (а не --onefile): усі бібліотеки лежать окремими файлами в
+      # dist/PDFManager/_internal/. DejaVuSans.ttf та інсталятори Tesseract
+      # кладемо в modules/pdf_translator, бо там їх шукає код. --icon вшиває
+      # іконку в сам .exe; --add-data кладе .ico у корінь для іконки вікна.
+      - name: Build EXE
         run: |
           uv run --with pyinstaller pyinstaller --onedir --windowed --name PDFManager `
             --icon PDFManager.ico `
@@ -122,32 +98,10 @@ jobs:
             --collect-all pptx --collect-all docx --collect-all pdf2docx --collect-all zeroconf `
             main.py
 
-      # ---- Збірка для Linux (тека з бінарником, не --onefile) ----
-      # ELF-бінарники (на відміну від Windows .exe) не мають вбудованого
-      # ресурсу "іконка файлу", тому --icon тут нічого не дає - іконку в
-      # провіднику на Linux встановлюють через .desktop-файл (Icon=...),
-      # чого в цьому проєкті поки немає. Але --add-data все одно потрібен:
-      # той самий PDFManager.ico бандлиться поруч із застосунком, і
-      # main.py читає його за рантайму, щоб виставити іконку вікна й
-      # кнопки на панелі задач усередині самого Qt-застосунку.
-      - name: Build binary (Linux)
-        if: steps.check.outputs.run == 'true' && matrix.os == 'ubuntu-22.04'
-        run: |
-          uv run --with pyinstaller pyinstaller --onedir --windowed --name PDFManager \
-            --add-data "PDFManager.ico:." \
-            --add-data "DejaVuSans.ttf:modules/pdf_translator" \
-            --add-data "modules/pdf_translator/installers:modules/pdf_translator/installers" \
-            --collect-all ctranslate2 --collect-all sentencepiece \
-            --collect-all pptx --collect-all docx --collect-all pdf2docx --collect-all zeroconf \
-            main.py
-
-      # Портативний Tesseract (eng/osd + ukr/rus) кладемо ПОРЯД з exe, у
-      # теку tesseract: ocr.py шукає його першим, тож у користувача (і з
-      # обмеженими правами) не потрібні ні winget, ні права адміністратора.
-      # Chocolatey встановлює збірку UB-Mannheim без прив'язки до URL
-      # конкретної версії. Зайві утиліти (навчання моделей) видаляємо.
-      - name: Bundle portable Tesseract (Windows)
-        if: steps.check.outputs.run == 'true' && matrix.os == 'windows-latest'
+      # Портативний Tesseract (eng/osd + ukr/rus) кладемо ПОРЯД з exe, у теку
+      # tesseract: ocr.py шукає його першим, тож користувачу не потрібні ні
+      # winget, ні права адміністратора.
+      - name: Bundle portable Tesseract
         shell: pwsh
         run: |
           choco install tesseract -y --no-progress
@@ -170,74 +124,215 @@ jobs:
             if ($langs -notmatch "(?m)^$l\s*$") { throw "Немає мовної моделі $l" }
           }
 
-      # Тека для мовної моделі перекладу ПОРЯД зі збіркою (портативно, без
-      # запису в профіль користувача). Саму модель (~600 МБ) програма
-      # завантажує при першому перекладі; ліцензія ваг NLLB некомерційна,
-      # тому в архів вона не входить.
-      - name: Prepare models folder
-        if: steps.check.outputs.run == 'true'
+      # Теку для мовної моделі перекладу кладемо поруч зі збіркою. Саму модель
+      # (~600 МБ) програма завантажує при першому перекладі: ліцензія ваг NLLB
+      # некомерційна, тож у архів вона не входить.
+      - name: Prepare models folder and license
         shell: bash
         run: |
           mkdir -p dist/PDFManager/models
           cp models-README.txt dist/PDFManager/models/README.txt
+          cp LICENSE dist/PDFManager/LICENSE.txt
 
-      # Швидка перевірка, що зібраний бінарник взагалі запускається і не
-      # падає одразу (найчастіша проблема "заморожених" Qt-застосунків -
-      # відсутня системна бібліотека). QT_QPA_PLATFORM=offscreen дозволяє
-      # запустити GUI-застосунок без реального дисплея. У --onedir режимі
-      # виконуваний файл лежить усередині власної теки dist/PDFManager/.
-      - name: Smoke test built binary (Linux only)
-        if: steps.check.outputs.run == 'true' && matrix.os == 'ubuntu-22.04'
-        shell: bash
+      # ---- Підпис PDFManager.exe (SignPath) ----
+      - name: Upload unsigned app exe
+        if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
+        id: unsigned-app
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-app
+          path: dist/PDFManager/PDFManager.exe
+
+      - name: Sign app exe (SignPath)
+        if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-app
+
+      - name: Replace exe with signed one
+        if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
+        shell: pwsh
+        run: |
+          if (-not (Test-Path signed-app\PDFManager.exe)) { throw "SignPath не повернув PDFManager.exe" }
+          Copy-Item signed-app\PDFManager.exe dist\PDFManager\PDFManager.exe -Force
+
+      # ---- Інсталятор (Inno Setup) ----
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe не знайдено" }
+          # Українська мова є не в кожній збірці Inno Setup - без неї лишаємо англійську.
+          $iss = "packaging\windows\PDFManager.iss"
+          $isl = "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\Ukrainian.isl"
+          if (-not (Test-Path $isl)) {
+            Write-Warning "Ukrainian.isl не знайдено - інсталятор лише англійською"
+            (Get-Content $iss) | Where-Object { $_ -notmatch 'Name: "ukrainian"' } | Set-Content $iss -Encoding UTF8
+          }
+          $version = python -c "import runpy; print(runpy.run_path('version.py')['__version__'])"
+          & $iscc "/DAppVersion=$version" $iss
+          if (-not (Test-Path dist-installer\PDFManager-Setup.exe)) { throw "Інсталятор не створено" }
+
+      # ---- Підпис інсталятора (SignPath) ----
+      - name: Upload unsigned installer
+        if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
+        id: unsigned-setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: dist-installer/PDFManager-Setup.exe
+
+      - name: Sign installer (SignPath)
+        if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-installer
+
+      - name: Replace installer with signed one
+        if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
+        shell: pwsh
+        run: |
+          if (-not (Test-Path signed-installer\PDFManager-Setup.exe)) { throw "SignPath не повернув інсталятор" }
+          Copy-Item signed-installer\PDFManager-Setup.exe dist-installer\PDFManager-Setup.exe -Force
+
+      - name: Package portable zip and collect release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Compress-Archive -Path dist/PDFManager -DestinationPath release/PDFManager-windows-portable.zip
+          Copy-Item dist-installer\PDFManager-Setup.exe release\PDFManager-Setup.exe
+          Get-ChildItem release | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux (AppImage, portable)
+    needs: check-version
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'windows-only'
+    # Найстарша підтримувана LTS: зібраний бінарник працює і на новіших дистрибутивах.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Configure uv to use system Python
+        run: echo "UV_PYTHON_PREFERENCE=only-system" >> "$GITHUB_ENV"
+
+      # PyQt5 динамічно підвантажує системні бібліотеки X11/OpenGL навіть при
+      # імпорті - без них упаде і PyInstaller, і smoke-тест нижче.
+      - name: Install Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgl1 libegl1 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Build binary
+        run: |
+          uv run --with pyinstaller pyinstaller --onedir --windowed --name PDFManager \
+            --add-data "PDFManager.ico:." \
+            --add-data "DejaVuSans.ttf:modules/pdf_translator" \
+            --add-data "modules/pdf_translator/installers:modules/pdf_translator/installers" \
+            --collect-all ctranslate2 --collect-all sentencepiece \
+            --collect-all pptx --collect-all docx --collect-all pdf2docx --collect-all zeroconf \
+            main.py
+          mkdir -p dist/PDFManager/models
+          cp models-README.txt dist/PDFManager/models/README.txt
+          cp LICENSE dist/PDFManager/LICENSE.txt
+
+      # Бінарник має запускатися і не падати одразу (типова проблема
+      # "заморожених" Qt-застосунків - відсутня системна бібліотека).
+      - name: Smoke test built binary
         run: |
           QT_QPA_PLATFORM=offscreen ./dist/PDFManager/PDFManager &
           APP_PID=$!
           sleep 5
           if kill -0 "$APP_PID" 2>/dev/null; then
-            echo "OK: застосунок успішно запустився і працює."
+            echo "OK: застосунок запустився і працює."
             kill "$APP_PID"
           else
             echo "ПОМИЛКА: застосунок завершився одразу після запуску."
             exit 1
           fi
 
-      # GitHub Releases/Artifacts вміють прикріпляти лише файли, не теки,
-      # тож усю теку --onedir пакуємо в один zip.
-      - name: Package build (Windows)
-        if: steps.check.outputs.run == 'true' && matrix.os == 'windows-latest'
-        run: Compress-Archive -Path dist/PDFManager -DestinationPath PDFManager-windows.zip
-
-      - name: Package build (Linux)
-        if: steps.check.outputs.run == 'true' && matrix.os == 'ubuntu-22.04'
+      - name: Build AppImage and portable zip
         run: |
-          cd dist
-          zip -r ../PDFManager-linux.zip PDFManager
+          PYTHON="uv run python" bash packaging/linux/build_appimage.sh
+          mkdir -p release
+          mv PDFManager-x86_64.AppImage release/
+          (cd dist && zip -qr ../release/PDFManager-linux-portable.zip PDFManager)
+          ls -la release
 
-      # upload-artifact САМ пакує те, що йому передати, в zip для
-      # завантаження через UI GitHub Actions - якщо віддати йому вже
-      # готовий PDFManager-windows.zip/PDFManager-linux.zip (з кроку
-      # "Package build" вище), на виході виходить zip, що містить
-      # усередині інший zip з такою самою назвою ("zip у zip"), що й
-      # незручно для ручного розпакування, і просто зайве. Тому сюди
-      # віддаємо саму теку dist/PDFManager - upload-artifact запакує її
-      # рівно один раз. Готові .zip-файли з кроку "Package build" нікуди
-      # не діваються - вони, як і раніше, потрібні окремо для вкладень у
-      # GitHub Release нижче (softprops/action-gh-release очікує саме
-      # файли, а не артефакт Actions).
-      - name: Upload artifact
-        if: steps.check.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: PDFManager-${{ matrix.name }}
-          path: dist/PDFManager
-          if-no-files-found: ignore
+          name: release-linux
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Публікація релізу
+    needs: [windows, linux]
+    if: startsWith(github.ref, 'refs/tags/') && always() && needs.windows.result == 'success' && needs.linux.result == 'success'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write        # створення релізу
+      id-token: write        # підпис походження збірки (Sigstore)
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: release
+        run: |
+          sha256sum PDFManager-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # Підтвердження походження: перевірка командою
+      #   gh attestation verify <файл> --repo reeperetter/pdf-manager
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release/PDFManager-*'
 
       - name: Create GitHub Release
-        if: steps.check.outputs.run == 'true' && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            PDFManager-windows.zip
-            PDFManager-linux.zip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          files: release/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

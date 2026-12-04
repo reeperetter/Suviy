@@ -370,3 +370,12 @@ crash.log
 # poetry.lock
 # Dockerfile
 # docker-compose.yml
+
+# Артефакти збірки релізу
+dist-installer/
+release/
+AppDir/
+appimagetool
+signed-app/
+signed-installer/
+*.AppImage

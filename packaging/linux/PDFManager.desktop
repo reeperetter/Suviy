@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PDF Manager
+Comment=Обʼєднання, розділення, OCR, переклад і редагування PDF
+Exec=PDFManager %F
+Icon=pdfmanager
+Terminal=false
+Categories=Office;Utility;
+MimeType=application/pdf;

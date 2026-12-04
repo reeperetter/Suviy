@@ -1,6 +1,7 @@
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.settings import app_settings
+from modules.updater.ui import UpdateBanner, UpdateController
 from modules.workspace.workspace_page import WorkspacePage
 from settings_page import SettingsPage
 
@@ -87,10 +88,21 @@ class MainHubWindow(QtWidgets.QMainWindow):
     def _init_ui(self):
         self.stack = QtWidgets.QStackedWidget()
         self.stack.setObjectName("ContentArea")
-        self.setCentralWidget(self.stack)
+        central = QtWidgets.QWidget()
+        col = QtWidgets.QVBoxLayout(central)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        self.updater = UpdateController(self, busy_check=lambda: self.workspace_page._running)
+        self.update_banner = UpdateBanner(self.updater)
+        col.addWidget(self.update_banner)
+        col.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
 
         self.workspace_page = WorkspacePage()
         self.settings_page = SettingsPage(self.SHORTCUTS)
+        self.settings_page.check_updates_requested.connect(lambda: self.updater.check(manual=True))
+        self.settings_page.open_releases_requested.connect(self.updater.open_release_page)
+        self.updater.status.connect(self.settings_page.set_update_status)
         self.stack.addWidget(self.workspace_page)
         self.stack.addWidget(self.settings_page)
         self.workspace_page.settings_requested.connect(lambda: self.go_to_module(1))

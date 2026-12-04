@@ -258,6 +258,15 @@ STYLESHEET = f"""
         background-color: {COLORS['panel_bg']};
         border-bottom: 1px solid {COLORS['panel_border']};
     }}
+    QFrame#UpdateBanner {{
+        background-color: {COLORS['accent']};
+        border-bottom: 1px solid {COLORS['panel_border']};
+    }}
+    QLabel#UpdateBannerText {{
+        color: {COLORS['text_on_accent']};
+        background: transparent;
+        font-weight: 700;
+    }}
     QFrame#TopBar QLabel {{
         background: transparent;
     }}

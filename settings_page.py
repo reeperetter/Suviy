@@ -9,7 +9,9 @@ from modules.common.settings import app_settings
 from modules.pdf_translator import nllb, tesseract_setup
 from modules.common.progress_task import run_with_progress
 from modules.pdf_translator.nllb_installer import ensure_translation_model
+from modules.updater import core as update_core
 from ui_icons import set_icon
+from version import __version__
 
 
 def _dir_size(path):
@@ -30,6 +32,8 @@ def _open_dir(path):
 
 class SettingsPage(QtWidgets.QWidget):
     back_requested = QtCore.pyqtSignal()
+    check_updates_requested = QtCore.pyqtSignal()
+    open_releases_requested = QtCore.pyqtSignal()
 
     def __init__(self, shortcuts=(), parent=None):
         super().__init__(parent)
@@ -83,6 +87,31 @@ class SettingsPage(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(body)
         lay.setContentsMargins(0, 0, 10, 0)
         lay.setSpacing(16)
+
+        # --- Оновлення ---
+        sec = self._section(lay, "Про програму та оновлення")
+        sec.addWidget(QtWidgets.QLabel(f"PDF Manager, версія {__version__}"))
+        self.chk_updates = QtWidgets.QCheckBox("Перевіряти оновлення при запуску (раз на добу)")
+        self.chk_updates.setToolTip(
+            "Один запит до GitHub із назвою програми та версією. Нічого не ставиться "
+            "без вашої згоди - лише зʼявляється повідомлення.")
+        self.chk_updates.toggled.connect(
+            lambda on: app_settings().setValue(update_core.KEY_ENABLED, bool(on)))
+        sec.addWidget(self.chk_updates)
+        row = QtWidgets.QHBoxLayout()
+        self.btn_check_updates = QtWidgets.QPushButton("Перевірити зараз")
+        self.btn_check_updates.setObjectName("BtnSecondary")
+        set_icon(self.btn_check_updates, "download")
+        self.btn_check_updates.clicked.connect(self.check_updates_requested.emit)
+        row.addWidget(self.btn_check_updates)
+        btn_rel = QtWidgets.QPushButton("Сторінка завантажень")
+        btn_rel.setObjectName("BtnSecondary")
+        btn_rel.clicked.connect(lambda: self.open_releases_requested.emit())
+        row.addWidget(btn_rel)
+        row.addStretch()
+        sec.addLayout(row)
+        self.update_status = self._muted("")
+        sec.addWidget(self.update_status)
 
         # --- OCR ---
         sec = self._section(lay, "Розпізнавання (OCR)")
@@ -200,7 +229,14 @@ class SettingsPage(QtWidgets.QWidget):
         self.refresh()
         super().showEvent(event)
 
+    def set_update_status(self, text):
+        self.update_status.setText(text)
+
     def refresh(self):
+        self.chk_updates.blockSignals(True)
+        self.chk_updates.setChecked(
+            str(app_settings().value(update_core.KEY_ENABLED, True)).lower() not in ("false", "0"))
+        self.chk_updates.blockSignals(False)
         forced = int(app_settings().value("ocr/workers", 0) or 0)
         self.workers_combo.blockSignals(True)
         self.workers_combo.setCurrentIndex(

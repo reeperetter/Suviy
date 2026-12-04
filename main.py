@@ -11,7 +11,7 @@ crashlog.setup()
 from modules.common import extproc
 extproc.install()
 
-from PyQt5 import QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from hub_window import MainHubWindow
 from ui_icons import create_vector_icon
@@ -55,6 +55,9 @@ def main():
     # для кнопки на панелі задач.
     window.setWindowIcon(app_icon)
     window.show_initial()
+    # Тиха перевірка оновлень (раз на добу, якщо не вимкнено в налаштуваннях):
+    # лише сповіщення, без жодних дій без згоди користувача.
+    QtCore.QTimer.singleShot(2500, window.updater.check)
 
     sys.exit(app.exec_())
 

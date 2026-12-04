@@ -22,6 +22,7 @@ class _Bridge(QtCore.QObject):
     caps = QtCore.pyqtSignal(object, str)          # Capabilities, помилка
     page = QtCore.pyqtSignal(object, str)          # bytes, mime
     scan_done = QtCore.pyqtSignal(str, bool)       # помилка, скасовано?
+    progress = QtCore.pyqtSignal(str)              # текст стану під час пошуку
 
 
 class ScanWidget(QtWidgets.QWidget):
@@ -33,10 +34,12 @@ class ScanWidget(QtWidgets.QWidget):
         self.scanners = []
         self.caps = None
         self.pages = []            # [{"data","mime","rot"}]
+        self._report = ""
         self._cancel = threading.Event()
         self._busy = False
         self._bridge = _Bridge(self)
         self._bridge.scanners.connect(self._on_scanners)
+        self._bridge.progress.connect(lambda t: self.status.setText(t))
         self._bridge.caps.connect(self._on_caps)
         self._bridge.page.connect(self._on_page)
         self._bridge.scan_done.connect(self._on_scan_done)
@@ -213,13 +216,14 @@ class ScanWidget(QtWidgets.QWidget):
             self._scanner_selected()
 
     def find_scanners(self):
-        self.status.setText("Пошук сканерів у мережі…")
+        self.status.setText("Пошук сканерів у мережі (до ~15 с)…")
         self._set_busy(True)
 
         def work():
             try:
-                found = escl.discover(timeout=4.0)
-                self._bridge.scanners.emit(found, "")
+                found = escl.discover(timeout=6.0, progress=self._bridge.progress.emit)
+                self._report = found.report
+                self._bridge.scanners.emit(list(found), "")
             except Exception as e:
                 logger.exception("Пошук сканерів")
                 self._bridge.scanners.emit([], str(e))
@@ -232,26 +236,42 @@ class ScanWidget(QtWidgets.QWidget):
             return
         for s in found:
             self._add_scanner(s, select=False)
+        report = getattr(self, "_report", "")
         if found:
-            self.status.setText(f"Знайдено: {len(found)}.")
+            self.status.setText(f"Знайдено: {len(found)}. ({report})" if report
+                                else f"Знайдено: {len(found)}.")
             if self.caps is None and self.scanners:
                 self.scanner_combo.setCurrentIndex(0)
                 self._scanner_selected()
         else:
             self.status.setText(
-                "Сканерів не знайдено. Перевірте, що МФП увімкнено й підключено до тієї "
-                "самої мережі, або додайте його за IP-адресою.")
+                "Сканерів із підтримкою eSCL (AirScan) не знайдено. Перевірте, що МФП увімкнено "
+                "й у тій самій мережі; у веб-інтерфейсі МФП має бути ввімкнено AirPrint/Mopria/eSCL. "
+                "Інша підмережа - введіть її через «Додати за адресою» (напр. 192.168.2.0/24). "
+                "Старі моделі без eSCL (лише TWAIN/WSD) ця програма сканувати не вміє."
+                + (f" ({report})" if report else ""))
 
     def add_by_address(self):
         text, ok = QtWidgets.QInputDialog.getText(
-            self, "Додати сканер", "IP-адреса або ім'я МФП (напр. 192.168.1.50 чи 192.168.1.50:8080):")
+            self, "Додати сканер",
+            "IP-адреса або ім'я МФП (напр. 192.168.1.50 чи 192.168.1.50:8080).\n"
+            "Щоб знайти всі МФП іншої мережі - діапазон: 192.168.2.0/24 або 192.168.2.10-80:")
         if not ok or not text.strip():
             return
+        text = text.strip()
         self.status.setText("Перевірка сканера…")
         self._set_busy(True)
 
         def work():
             try:
+                if escl.is_range(text):
+                    found = escl.discover(deep=False, extra_targets=[text], timeout=0.5,
+                                          progress=self._bridge.progress.emit)
+                    self._report = found.report
+                    for s in found:
+                        self._remember_manual(s)
+                    self._bridge.scanners.emit(list(found), "")
+                    return
                 s = escl.scanner_from_address(text)
                 self._bridge.scanners.emit([s], "")
                 self._remember_manual(s)

@@ -198,3 +198,74 @@ def test_scans_dir_is_configurable(qapp, tmp_path):
         assert w.scan_dir_label.text() == str(target)
     finally:
         app_settings().setValue("scan/dir", old)
+
+
+# ------------------------------------------------------------ пошук --
+def test_expand_targets_and_is_range():
+    assert escl.expand_targets("10.0.0.5") == ["10.0.0.5"]
+    assert escl.expand_targets("10.0.0.0/30") == ["10.0.0.1", "10.0.0.2"]
+    assert escl.expand_targets("10.0.0.8-10") == ["10.0.0.8", "10.0.0.9", "10.0.0.10"]
+    assert escl.expand_targets("10.0.0.2-10.0.0.3") == ["10.0.0.2", "10.0.0.3"]
+    with pytest.raises(escl.ScanError):
+        escl.expand_targets("10.0.0.0/8")           # забагато адрес
+    with pytest.raises(escl.ScanError):
+        escl.expand_targets("not-an-ip")
+    assert escl.is_range("192.168.1.0/24") and escl.is_range("192.168.1.10-50")
+    assert not escl.is_range("192.168.1.5") and not escl.is_range("printer.local")
+
+
+def test_local_subnets_filters_non_private(monkeypatch):
+    import ifaddr
+
+    class IP:
+        def __init__(self, ip, prefix, v4=True):
+            self.ip, self.network_prefix, self.is_IPv4 = ip, prefix, v4
+
+    class Ad:
+        ips = [IP("192.168.1.20", 24), IP("127.0.0.1", 8), IP("169.254.3.3", 16),
+               IP("8.8.8.8", 24), IP("10.1.2.3", 16), IP("fe80::1", 64, v4=False)]
+
+    monkeypatch.setattr(ifaddr, "get_adapters", lambda: [Ad()])
+    nets = [str(n) for n in escl.local_subnets()]
+    assert nets[0] == "192.168.1.0/24"
+    assert "10.1.2.0/24" in nets                     # /16 звужено до /24 навколо нас
+    assert "127.0.0.0/8" not in nets and "8.8.8.0/24" not in nets and not any(
+        n.startswith("169.254") for n in nets)
+
+
+def test_probe_finds_escl_and_ignores_others(fake_mfp):
+    addr, _state = fake_mfp
+    host, port = addr.split(":")
+    found = escl.probe_host(host, ports=(int(port),))
+    assert found and found.name == "Test MFP 3000"
+    assert found.base_url == f"http://127.0.0.1:{port}/eSCL"
+    assert escl.probe_host(host, ports=(1,), connect_timeout=0.2) is None     # порт закритий
+
+
+def test_discover_by_range_without_mdns(fake_mfp, monkeypatch):
+    addr, _state = fake_mfp
+    port = int(addr.split(":")[1])
+    monkeypatch.setattr(escl, "_discover_mdns", lambda *a: None)
+    monkeypatch.setattr(escl, "_own_ips", lambda: [])
+    monkeypatch.setattr(escl, "probe_host",
+                        lambda ip, ports=(port,), **k: _orig_probe(ip, ports=(port,), **k))
+    res = escl.discover(timeout=0.2, deep=False, extra_targets=["127.0.0.1"])
+    assert len(res) == 1 and res[0].name == "Test MFP 3000"
+    assert "перевірка адрес: 1" in res.report
+
+
+_orig_probe = escl.probe_host
+
+
+def test_discover_dedups_mdns_and_probe(fake_mfp, monkeypatch):
+    addr, _state = fake_mfp
+    port = int(addr.split(":")[1])
+    def fake_mdns(timeout, cancel, found, hints, lock):
+        found["127.0.0.1:80"] = escl.Scanner("Kyocera ECOSYS M2040dn", "http://127.0.0.1:80/eSCL")
+        hints.add("127.0.0.1")
+    monkeypatch.setattr(escl, "_discover_mdns", fake_mdns)
+    monkeypatch.setattr(escl, "_own_ips", lambda: [])
+    monkeypatch.setattr(escl, "probe_host",
+                        lambda ip, ports=(port,), **k: _orig_probe(ip, ports=(port,), **k))
+    res = escl.discover(timeout=0.2, deep=False, extra_targets=["127.0.0.1"])
+    assert len(res) == 1 and res[0].name == "Kyocera ECOSYS M2040dn"     # один пристрій, назва з mDNS

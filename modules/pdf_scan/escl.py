@@ -249,59 +249,285 @@ def scanner_from_address(text, timeout=10):
 
 
 # ------------------------------------------------------------ пошук --
-def discover(timeout=4.0, cancel_event=None):
-    """Шукає сканери в локальній мережі через mDNS. -> [Scanner]."""
+# Порти, на яких МФП віддають eSCL (HP/Canon/Epson/Brother - 80/443, інші - 8080).
+PROBE_PORTS = (80, 443, 8080)
+ESCL_PATH = "/eSCL"
+MAX_RANGE_HOSTS = 4096
+# mDNS: прямі оголошення сканерів + принтерні сервіси (за ними шукаємо eSCL на тих самих IP).
+HINT_SERVICE_TYPES = ("_ipp._tcp.local.", "_ipps._tcp.local.", "_printer._tcp.local.")
+
+
+class DiscoveryResult(list):
+    """Список знайдених сканерів + текстовий звіт про те, як шукали."""
+    report = ""
+
+
+def expand_targets(text):
+    """'192.168.1.5' | '192.168.1.0/24' | '192.168.1.10-50' | '10.0.0.1-10.0.0.20' -> [ip, ...]."""
+    import ipaddress
+    text = text.strip()
     try:
-        from zeroconf import ServiceBrowser, Zeroconf
-    except ImportError as e:
-        raise ScanError("Не встановлено пакет zeroconf (потрібен для пошуку сканерів).") from e
-    found = {}
-    lock = threading.Lock()
+        if "/" in text:
+            net = ipaddress.ip_network(text, strict=False)
+            _check_count(net.num_addresses)
+            hosts = [str(h) for h in net.hosts()]
+        elif "-" in text:
+            left, right = (x.strip() for x in text.split("-", 1))
+            start = ipaddress.ip_address(left)
+            if "." not in right:                       # 192.168.1.10-50
+                right = ".".join(left.split(".")[:3] + [right])
+            end = ipaddress.ip_address(right)
+            if end < start:
+                start, end = end, start
+            _check_count(int(end) - int(start) + 1)
+            hosts = [str(ipaddress.ip_address(i)) for i in range(int(start), int(end) + 1)]
+        else:
+            return [str(ipaddress.ip_address(text))]
+    except ValueError as e:
+        raise ScanError(f"Некоректна адреса чи діапазон: {text} ({e})") from e
+    return hosts
+
+
+def _check_count(n):
+    if n > MAX_RANGE_HOSTS:
+        raise ScanError(f"Забагато адрес ({n}); максимум {MAX_RANGE_HOSTS}.")
+
+
+def is_range(text):
+    """Чи це діапазон/мережа ('10.0.0.0/24', '10.0.0.1-50'), а не одна адреса."""
+    import re
+    return bool(re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2}|-\d{1,3}(?:\.\d{1,3}){0,3})",
+                             text.strip()))
+
+
+def local_subnets(max_hosts=1024):
+    """IPv4-підмережі локальних інтерфейсів (приватні, без loopback/link-local)."""
+    import ipaddress
+    nets = []
+    try:
+        import ifaddr
+        pairs = [(ip.ip, ip.network_prefix) for ad in ifaddr.get_adapters()
+                 for ip in ad.ips if ip.is_IPv4]
+    except Exception:
+        try:
+            pairs = [(socket.gethostbyname(socket.gethostname()), 24)]
+        except OSError:
+            pairs = []
+    for addr, prefix in pairs:
+        try:
+            net = ipaddress.ip_network(f"{addr}/{prefix}", strict=False)
+            if not (net.is_private and not net.is_loopback and not net.is_link_local):
+                continue
+            if net.num_addresses > max_hosts:            # напр. /16 -> лише /24 навколо нас
+                net = ipaddress.ip_network(f"{addr}/24", strict=False)
+        except ValueError:
+            continue
+        if net not in nets:
+            nets.append(net)
+    return nets
+
+
+def _port_open(ip, port, timeout):
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
+    """Перевіряє, чи відповідає ip за eSCL на типових портах -> Scanner | None."""
+    for port in ports:
+        if not _port_open(ip, port, connect_timeout):
+            continue
+        for scheme in (("https", "http") if port in (443, 8443) else ("http", "https")):
+            base = f"{scheme}://{ip}:{port}{ESCL_PATH}"
+            try:
+                status, body, _ = _http("GET", base + "/ScannerCapabilities", timeout=http_timeout)
+                if status == 200 and b"ScannerCapabilities" in body:
+                    caps = parse_capabilities(body)
+                    return Scanner(caps.make_model or ip, base)
+            except ScanError:
+                continue
+            except Exception:
+                logger.exception("eSCL probe %s", base)
+                continue
+    return None
+
+
+def probe_hosts(hosts, cancel_event=None, progress=None, workers=64):
+    """Паралельно перевіряє список IP на eSCL -> [Scanner]."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    out, done = [], 0
+    hosts = list(dict.fromkeys(hosts))
+    if not hosts:
+        return out
+    with ThreadPoolExecutor(max_workers=min(workers, len(hosts))) as pool:
+        futs = {pool.submit(probe_host, h): h for h in hosts}
+        for f in as_completed(futs):
+            done += 1
+            if cancel_event is not None and cancel_event.is_set():
+                for g in futs:
+                    g.cancel()
+                break
+            try:
+                sc = f.result()
+            except Exception:
+                sc = None
+            if sc:
+                out.append(sc)
+            if progress and done % 32 == 0:
+                progress(f"Перевірено адрес: {done}/{len(hosts)}, знайдено: {len(out)}")
+    return out
+
+
+def _discover_mdns(timeout, cancel_event, found, hint_hosts, lock):
+    """mDNS: сканери (_uscan) + підказки (IP принтерів). Розпізнавання - паралельно."""
+    from concurrent.futures import ThreadPoolExecutor
+    from zeroconf import ServiceBrowser, Zeroconf
     zc = Zeroconf()
+    pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="mdns-resolve")
+    futures = []
+    seen = set()
+
+    def resolve(type_, name):
+        # Повільні МФП відповідають по 1-3 с, тому кілька спроб; обробник
+        # браузера при цьому не блокується (раніше ресурс "їли" перші пристрої).
+        info = None
+        for _ in range(2):
+            info = zc.get_service_info(type_, name, timeout=3000)
+            if info is not None:
+                break
+        if info is None:
+            logger.info("mDNS: %s не відповів на запит", name)
+            return
+        addrs = [a for a in info.parsed_addresses() if ":" not in a]      # IPv4
+        if not addrs:
+            return
+        if type_ in HINT_SERVICE_TYPES:
+            with lock:
+                hint_hosts.update(addrs)
+            return
+        props = {k.decode(errors="replace"): (v or b"").decode(errors="replace")
+                 for k, v in (info.properties or {}).items()}
+        root = (props.get("rs") or "eSCL").strip("/")
+        scheme = "https" if "uscans" in type_ else "http"
+        title = props.get("ty") or name.split("._")[0]
+        key = f"{addrs[0]}:{info.port}"       # не за назвою: однакові МФП можуть мати однакову назву
+        with lock:
+            found[key] = Scanner(title, f"{scheme}://{addrs[0]}:{info.port}/{root}")
 
     class Listener:
         def add_service(self, zc_, type_, name):
-            try:
-                info = zc_.get_service_info(type_, name, timeout=2000)
-                if info is None:
-                    return
-                addrs = [a for a in info.parsed_addresses() if ":" not in a]  # IPv4
-                if not addrs:
-                    return
-                props = {k.decode(): (v or b"").decode(errors="replace")
-                         for k, v in (info.properties or {}).items()}
-                root = (props.get("rs") or "eSCL").strip("/")
-                scheme = "https" if "uscans" in type_ else "http"
-                title = props.get("ty") or name.split("._")[0]
-                with lock:
-                    found[name] = Scanner(
-                        title, f"{scheme}://{addrs[0]}:{info.port}/{root}")
-            except Exception:
-                logger.exception("mDNS: помилка обробки %s", name)
+            if (type_, name) not in seen:
+                seen.add((type_, name))
+                futures.append(pool.submit(resolve, type_, name))
 
-        def update_service(self, *a):
-            pass
+        def update_service(self, zc_, type_, name):
+            self.add_service(zc_, type_, name)
 
         def remove_service(self, *a):
             pass
 
     try:
-        browser = ServiceBrowser(zc, list(SERVICE_TYPES), Listener())
+        browser = ServiceBrowser(zc, list(SERVICE_TYPES + HINT_SERVICE_TYPES), Listener())
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if cancel_event is not None and cancel_event.is_set():
                 break
             time.sleep(0.1)
+        # Дочекатись тих, що вже розпізнаються (ще до 4 с).
+        grace = time.monotonic() + 4.0
+        for f in list(futures):
+            try:
+                f.result(timeout=max(0.1, grace - time.monotonic()))
+            except Exception:
+                pass
         browser.cancel()
     finally:
+        pool.shutdown(wait=False, cancel_futures=True)
         zc.close()
-    # Один фізичний пристрій може рекламувати і http, і https - лишаємо унікальні.
-    unique = {}
+
+
+def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, progress=None):
+    """Шукає сканери: mDNS + (deep) активна перевірка локальних підмереж по eSCL.
+
+    mDNS не проходить через маршрутизатори/VLAN і ненадійний у Wi-Fi, тому
+    додатково кожну IP-адресу локальних підмереж перевіряємо напряму.
+    extra_targets - рядки "IP", "IP/маска", "IP-IP" для інших підмереж.
+    -> DiscoveryResult (список [Scanner] + .report).
+    """
+    found, hint_hosts, lock = {}, set(), threading.Lock()
+    notes, errors = [], []
+
+    mdns_thread = None
+    try:
+        import zeroconf  # noqa: F401
+        mdns_thread = threading.Thread(
+            target=lambda: _safe(_discover_mdns, errors, timeout, cancel_event,
+                                 found, hint_hosts, lock),
+            daemon=True, name="scan-mdns")
+        mdns_thread.start()
+    except ImportError:
+        notes.append("mDNS пропущено: немає пакета zeroconf")
+
+    probed = []
+    if deep or extra_targets:
+        hosts = []
+        subnets = local_subnets() if deep else []
+        for net in subnets:
+            hosts += [str(h) for h in net.hosts()]
+        for t in extra_targets or []:
+            hosts += expand_targets(t)
+        own = {ip for ip in _own_ips()}
+        hosts = [h for h in dict.fromkeys(hosts) if h not in own]
+        if subnets:
+            notes.append("підмережі: " + ", ".join(str(n) for n in subnets))
+        probed = probe_hosts(hosts, cancel_event, progress)
+
+    if mdns_thread:
+        mdns_thread.join(timeout + 10)
+        # Принтерні сервіси - це підказка: перевіряємо ці IP на eSCL, якщо ще не знайдені.
+        with lock:
+            known = {urllib.parse.urlparse(s.base_url).hostname for s in found.values()}
+            extra = [h for h in hint_hosts if h not in known
+                     and h not in {urllib.parse.urlparse(s.base_url).hostname for s in probed}]
+        if extra:
+            probed += probe_hosts(extra, cancel_event)
+
+    # Об'єднуємо: mDNS-записи мають перевагу (точні назва/порт/шлях).
+    by_host = {}
+    for s in probed:
+        by_host[urllib.parse.urlparse(s.base_url).hostname] = s
+    from_mdns = set()
     for s in found.values():
         host = urllib.parse.urlparse(s.base_url).hostname
-        if host not in unique or s.base_url.startswith("https"):
-            unique[host] = s
-    return sorted(unique.values(), key=lambda s: s.name.lower())
+        # mDNS точніший за перебір (назва, порт, шлях); якщо оголошено і http, і https - https.
+        if host not in from_mdns or s.base_url.startswith("https"):
+            by_host[host] = s
+            from_mdns.add(host)
+    result = DiscoveryResult(sorted(by_host.values(), key=lambda s: (s.name.lower(), s.base_url)))
+    mdns_n = len({urllib.parse.urlparse(s.base_url).hostname for s in found.values()})
+    report = [f"mDNS: {mdns_n}", f"перевірка адрес: {len(probed)}"] + notes + errors
+    result.report = "; ".join(report)
+    logger.info("Пошук сканерів: %d (%s)", len(result), result.report)
+    return result
+
+
+def _safe(fn, errors, *args):
+    try:
+        fn(*args)
+    except Exception as e:      # mDNS не повинен ламати пошук по підмережах
+        logger.exception("mDNS")
+        errors.append(f"mDNS помилка: {e}")
+
+
+def _own_ips():
+    try:
+        import ifaddr
+        return [ip.ip for ad in ifaddr.get_adapters() for ip in ad.ips if ip.is_IPv4]
+    except Exception:
+        return []
 
 
 # ----------------------------------------------------------- скан --

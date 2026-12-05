@@ -112,7 +112,7 @@ class WorkspacePage(QtWidgets.QWidget):
         logo = QtWidgets.QLabel()
         logo.setPixmap(create_vector_icon("doc", COLORS["accent"]).pixmap(30, 30))
         top.addWidget(logo)
-        title = QtWidgets.QLabel("PDF Manager")
+        title = QtWidgets.QLabel("Suviy")
         title.setObjectName("AppTitle")
         top.addWidget(title)
         tagline = QtWidgets.QLabel("  обʼєднання, розділення, OCR, переклад, редагування")

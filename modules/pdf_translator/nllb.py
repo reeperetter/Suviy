@@ -11,17 +11,17 @@
 Де лежить модель
 ----------------
 Модель зберігається в теці ``models/<підтека моделі>`` ПОРЯД ІЗ ЗБІРКОЮ
-(поруч із PDFManager.exe або з main.py), тож програма лишається
+(поруч із Suviy.exe або з main.py), тож програма лишається
 портативною і не пише у профіль користувача. Якщо ця тека недоступна для
 запису (наприклад, програма лежить у Program Files, а в користувача
 обмежені права), модель кладеться в теку даних користувача
-(%LOCALAPPDATA%\\PDFManager\\models або ~/.local/share/PDFManager/models).
-Теку можна задати вручну змінною середовища PDFMANAGER_MODELS_DIR.
+(%LOCALAPPDATA%\\Suviy\\models або ~/.local/share/Suviy/models).
+Теку можна задати вручну змінною середовища SUVIY_MODELS_DIR.
 Модель можна й просто скопіювати в одну з цих тек (вручну, з іншого
 комп'ютера) - програма знайде її без завантаження.
 
 Файли беруться з HuggingFace (адресу можна замінити змінною
-PDFMANAGER_HF_ENDPOINT, наприклад на дзеркало).
+SUVIY_HF_ENDPOINT, наприклад на дзеркало).
 Увага: ваги NLLB-200 поширюються за ліцензією CC-BY-NC 4.0
 (некомерційна) - перевірте її перед комерційним використанням.
 """
@@ -100,7 +100,7 @@ def set_active_model(model_id):
 
 
 HF_ENDPOINT = os.environ.get(
-    "PDFMANAGER_HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+    "SUVIY_HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 
 # Максимум токенів в одному сегменті (NLLB тренувався на реченнях; ліміт
 # моделі - 512, беремо із запасом).
@@ -131,16 +131,16 @@ def user_data_dir():
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(
             r"~\AppData\Local")
-        return os.path.join(base, "PDFManager")
+        return os.path.join(base, "Suviy")
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser(
         "~/.local/share")
-    return os.path.join(base, "PDFManager")
+    return os.path.join(base, "Suviy")
 
 
 def candidate_roots():
     """Теки 'models' у порядку пріоритету."""
     roots = []
-    env = os.environ.get("PDFMANAGER_MODELS_DIR")
+    env = os.environ.get("SUVIY_MODELS_DIR")
     if env:
         roots.append(env)
     roots.append(os.path.join(app_dir(), "models"))
@@ -205,12 +205,12 @@ def download_target(model_id=None):
             return os.path.join(root, subdir)
     raise ModelDownloadError(
         "Немає теки, у яку можна записати модель. Задайте її змінною "
-        "середовища PDFMANAGER_MODELS_DIR.")
+        "середовища SUVIY_MODELS_DIR.")
 
 
 # --------------------------------------------------------- завантаження --
 def _http_json(url, timeout=30):
-    req = urllib.request.Request(url, headers={"User-Agent": "PDFManager"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Suviy"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
@@ -236,7 +236,7 @@ def _list_repo_files(repo):
 def _download_file(url, dest, expected_size, sha256, on_bytes, cancel_event):
     part = dest + ".part"
     start = os.path.getsize(part) if os.path.isfile(part) else 0
-    headers = {"User-Agent": "PDFManager"}
+    headers = {"User-Agent": "Suviy"}
     if start:
         headers["Range"] = f"bytes={start}-"
     req = urllib.request.Request(url, headers=headers)

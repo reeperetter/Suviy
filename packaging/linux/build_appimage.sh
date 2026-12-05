@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Збирає PDFManager-x86_64.AppImage з уже зібраної теки dist/PDFManager.
+# Збирає Suviy-x86_64.AppImage з уже зібраної теки dist/Suviy.
 # Запуск з кореня репозиторію: bash packaging/linux/build_appimage.sh
 set -euo pipefail
 
-OUT="PDFManager-x86_64.AppImage"
+OUT="Suviy-x86_64.AppImage"
 rm -rf AppDir "$OUT"
-mkdir -p AppDir/usr/lib/pdfmanager
-cp -a dist/PDFManager/. AppDir/usr/lib/pdfmanager/
+mkdir -p AppDir/usr/lib/suviy
+cp -a dist/Suviy/. AppDir/usr/lib/suviy/
 cp packaging/linux/AppRun AppDir/AppRun
 chmod +x AppDir/AppRun
-cp packaging/linux/pdfmanager.desktop AppDir/pdfmanager.desktop
+cp packaging/linux/suviy.desktop AppDir/suviy.desktop
 
 # Іконка (PNG 256x256 лежить у корені репозиторію)
-cp PDFManager.png AppDir/pdfmanager.png
+cp Suviy.png AppDir/suviy.png
 
 if [ ! -x appimagetool ]; then
   curl -fsSL -o appimagetool \

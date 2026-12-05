@@ -1,18 +1,20 @@
 <div align="center">
 
-# PDF Manager
+# Suviy
 
 **Безкоштовна настільна програма для роботи з PDF: обʼєднання, розділення, стиснення, обрізання, редагування тексту, розпізнавання (OCR), офлайн-переклад і конвертація.**
 
 Працює на вашому комп'ютері: файли нікуди не надсилаються.
 
-[![Останній реліз](https://img.shields.io/github/v/release/reeperetter/pdf-manager?label=%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F)](https://github.com/reeperetter/pdf-manager/releases/latest)
+<sub>Назва: *сувій* - скручений рукопис, з якого колись «читали» документи. Раніше проєкт називався PDF Manager.</sub>
+
+[![Останній реліз](https://img.shields.io/github/v/release/reeperetter/suviy?label=%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F)](https://github.com/reeperetter/suviy/releases/latest)
 [![Ліцензія: AGPL-3.0](https://img.shields.io/badge/%D0%BB%D1%96%D1%86%D0%B5%D0%BD%D0%B7%D1%96%D1%8F-AGPL--3.0-blue)](LICENSE)
 ![Платформи](https://img.shields.io/badge/%D0%BF%D0%BB%D0%B0%D1%82%D1%84%D0%BE%D1%80%D0%BC%D0%B8-Windows%20%7C%20Linux-lightgrey)
 
 [![Підтримати reeperetter](https://img.shields.io/badge/Donate-donatr.ee-6C5CE7?style=for-the-badge)](https://donatr.ee/reeperetter)
 
-![PDF Manager](docs/screenshot.png)
+![Suviy](docs/screenshot.png)
 
 </div>
 
@@ -20,12 +22,12 @@
 
 | Система | Файл | Що це |
 |---|---|---|
-| **Windows 10/11** | [**PDFManager-Setup.exe**](https://github.com/reeperetter/pdf-manager/releases/latest/download/PDFManager-Setup.exe) | Інсталятор. **Рекомендовано**: без прав адміністратора, оновлюється з програми. |
-| Windows | [PDFManager-windows-portable.zip](https://github.com/reeperetter/pdf-manager/releases/latest/download/PDFManager-windows-portable.zip) | Портативна версія: розпакуйте й запустіть `PDFManager.exe`. |
-| **Linux (64-біт)** | [**PDFManager-x86_64.AppImage**](https://github.com/reeperetter/pdf-manager/releases/latest/download/PDFManager-x86_64.AppImage) | Один файл. `chmod +x PDFManager-x86_64.AppImage` і запуск; оновлюється з програми. |
-| Linux | [PDFManager-linux-portable.zip](https://github.com/reeperetter/pdf-manager/releases/latest/download/PDFManager-linux-portable.zip) | Портативна версія (тека). |
+| **Windows 10/11** | [**Suviy-Setup.exe**](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-Setup.exe) | Інсталятор. **Рекомендовано**: без прав адміністратора, оновлюється з програми. |
+| Windows | [Suviy-windows-portable.zip](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-windows-portable.zip) | Портативна версія: розпакуйте й запустіть `Suviy.exe`. |
+| **Linux (64-біт)** | [**Suviy-x86_64.AppImage**](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-x86_64.AppImage) | Один файл. `chmod +x Suviy-x86_64.AppImage` і запуск; оновлюється з програми. |
+| Linux | [Suviy-linux-portable.zip](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-linux-portable.zip) | Портативна версія (тека). |
 
-Усі версії та історія змін: [сторінка релізів](https://github.com/reeperetter/pdf-manager/releases).
+Усі версії та історія змін: [сторінка релізів](https://github.com/reeperetter/suviy/releases).
 Нічого встановлювати окремо не треба: у збірку для Windows вже входить розпізнавання тексту (Tesseract).
 
 ### Попередження Windows (SmartScreen)
@@ -43,13 +45,13 @@
 
 ```powershell
 # Windows (PowerShell): порівняйте результат з рядком у SHA256SUMS.txt
-Get-FileHash .\PDFManager-Setup.exe -Algorithm SHA256
+Get-FileHash .\Suviy-Setup.exe -Algorithm SHA256
 ```
 ```bash
 # Linux
 sha256sum -c --ignore-missing SHA256SUMS.txt
 # Підтвердження походження (потрібен GitHub CLI):
-gh attestation verify PDFManager-x86_64.AppImage --repo reeperetter/pdf-manager
+gh attestation verify Suviy-x86_64.AppImage --repo reeperetter/suviy
 ```
 
 ## Можливості
@@ -153,8 +155,8 @@ gh attestation verify PDFManager-x86_64.AppImage --repo reeperetter/pdf-manager
 Потрібні Python 3.12+ та [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/reeperetter/pdf-manager.git
-cd pdf-manager
+git clone https://github.com/reeperetter/suviy.git
+cd suviy
 uv sync
 uv run python main.py
 ```
@@ -193,7 +195,7 @@ uv run ruff check .
 
 ## Ліцензії
 
-PDF Manager поширюється за ліцензією **[GNU AGPL v3](LICENSE)**. Вихідний код доступний у цьому репозиторії.
+Suviy поширюється за ліцензією **[GNU AGPL v3](LICENSE)**. Вихідний код доступний у цьому репозиторії.
 
 Основні сторонні компоненти:
 
@@ -212,7 +214,7 @@ PDF Manager поширюється за ліцензією **[GNU AGPL v3](LICEN
 
 ## Підтримати проєкт
 
-PDF Manager - безкоштовна програма з відкритим кодом, яку я роблю у вільний час. Нічого не продається, реклами й обмежень немає, а донат **необовʼязковий і нічого не відкриває**: усі можливості доступні всім.
+Suviy - безкоштовна програма з відкритим кодом, яку я роблю у вільний час. Нічого не продається, реклами й обмежень немає, а донат **необовʼязковий і нічого не відкриває**: усі можливості доступні всім.
 
 Якщо програма заощадила вам час чи нерви, ви можете подякувати внеском. Він допомагає приділяти проєкту більше часу: нові функції, виправлення помилок і перевірка на різних комп'ютерах та МФП.
 
@@ -228,7 +230,7 @@ PDF Manager - безкоштовна програма з відкритим ко
 
 Наведіть камеру телефону на QR-код або натисніть на посилання. Дякую!
 
-Не маєте можливості донатити - теж допоможете: поставте зірку ⭐ репозиторію, розкажіть друзям або повідомте про помилку в [issues](https://github.com/reeperetter/pdf-manager/issues).
+Не маєте можливості донатити - теж допоможете: поставте зірку ⭐ репозиторію, розкажіть друзям або повідомте про помилку в [issues](https://github.com/reeperetter/suviy/issues).
 
 </td>
 </tr>
@@ -236,4 +238,4 @@ PDF Manager - безкоштовна програма з відкритим ко
 
 ## Проблеми та пропозиції
 
-Знайшли помилку або маєте ідею? Створіть [issue](https://github.com/reeperetter/pdf-manager/issues). Додайте версію програми (**Налаштування → Про програму**), систему і, якщо можна, файл журналу (**Налаштування → Відкрити теку журналів**).
+Знайшли помилку або маєте ідею? Створіть [issue](https://github.com/reeperetter/suviy/issues). Додайте версію програми (**Налаштування → Про програму**), систему і, якщо можна, файл журналу (**Налаштування → Відкрити теку журналів**).

@@ -395,7 +395,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pdf-ocr-translator"
+name = "suviy"
 version = "1.0.0"
 source = { virtual = "." }
 dependencies = [

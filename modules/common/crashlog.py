@@ -4,7 +4,7 @@
 "вилітає" через помилку в нативній бібліотеці (CTranslate2, OpenMP, Qt),
 користувач не бачить жодного повідомлення. Тут:
 
-  * звичайний журнал у ``<тека даних>/logs/pdfmanager.log`` (ротація);
+  * звичайний журнал у ``<тека даних>/logs/suviy.log`` (ротація);
   * faulthandler пише в ``crash.log`` трасування, якщо процес упав через
     segfault / abort (у тому числі зі всіх потоків);
   * необроблені винятки (головний потік і робочі потоки) теж потрапляють у журнал.
@@ -17,7 +17,7 @@ import sys
 import threading
 
 _crash_file = None  # тримаємо відкритим, поки живе процес
-logger = logging.getLogger("pdfmanager")
+logger = logging.getLogger("suviy")
 
 
 def user_data_dir():
@@ -25,7 +25,7 @@ def user_data_dir():
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
     else:
         base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "PDFManager")
+    return os.path.join(base, "Suviy")
 
 
 def log_dir():
@@ -41,7 +41,7 @@ def setup():
         d = log_dir()
         os.makedirs(d, exist_ok=True)
         handler = logging.handlers.RotatingFileHandler(
-            os.path.join(d, "pdfmanager.log"), maxBytes=1_000_000,
+            os.path.join(d, "suviy.log"), maxBytes=1_000_000,
             backupCount=3, encoding="utf-8")
         handler.setFormatter(logging.Formatter(
             "%(asctime)s [%(threadName)s] %(levelname)s %(message)s"))

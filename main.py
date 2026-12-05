@@ -6,6 +6,10 @@ import sys
 # на Windows можуть аварійно завершити програму ("OMP: Error #15").
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
+# Дані зі старої назви (PDF Manager) переносимо ДО створення нових тек і журналу.
+from modules.common import migrate
+migrate.migrate_all()
+
 from modules.common import crashlog
 crashlog.setup()
 from modules.common import extproc
@@ -22,18 +26,18 @@ from theme import apply_theme, COLORS
 # Шлях до файлу береться відносно __file__ цього модуля (а не поточної
 # робочої теки) - такий самий підхід, що й у pdf_pipeline.py для
 # DejaVuSans.ttf. PyInstaller у режимі --onedir відтворює цю ж структуру
-# файлів усередині dist/PDFManager/_internal/, тож шлях лишається
-# правильним і в зібраному додатку (за умови, що PDFManager.ico
+# файлів усередині dist/Suviy/_internal/, тож шлях лишається
+# правильним і в зібраному додатку (за умови, що Suviy.ico
 # додається через --add-data у build.yml - це вже зроблено).
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_ICON_PATH = os.path.join(SCRIPT_DIR, "PDFManager.ico")
-APP_ICON_PNG = os.path.join(SCRIPT_DIR, "PDFManager.png")
+APP_ICON_PATH = os.path.join(SCRIPT_DIR, "Suviy.ico")
+APP_ICON_PNG = os.path.join(SCRIPT_DIR, "Suviy.png")
 
 
 def load_app_icon():
     """
     Іконка самого додатка (та, що видно у провіднику/на панелі задач/на
-    стільниці) - береться з PDFManager.ico в корені проєкту. Якщо файл
+    стільниці) - береться з Suviy.ico в корені проєкту. Якщо файл
     раптом відсутній (наприклад, хтось випадково прибрав його локально
     або забув --add-data у build.yml), не падаємо, а повертаємось до
     попередньої векторної іконки, щоб застосунок все одно запускався.
@@ -62,10 +66,10 @@ def offer_desktop_integration(window):
         settings.setValue("desktop/integration_asked", True)
         answer = QtWidgets.QMessageBox.question(
             window, "Ярлик програми",
-            "Додати PDF Manager в меню програм (з іконкою)?\n\n"
+            "Додати Suviy в меню програм (з іконкою)?\n\n"
             "Без цього система показує стандартну іконку на панелі задач. "
             "Створюється лише ярлик у вашій домашній теці; прибрати його можна "
-            "в Налаштуваннях або видаленням файлу pdfmanager.desktop.")
+            "в Налаштуваннях або видаленням файлу suviy.desktop.")
         if answer == QtWidgets.QMessageBox.Yes:
             desktop_integration.integrate(exe)
     except Exception:

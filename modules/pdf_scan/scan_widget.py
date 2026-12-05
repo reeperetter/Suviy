@@ -488,7 +488,7 @@ class ScanWidget(QtWidgets.QWidget):
         app_settings().setValue("last_dir", os.path.dirname(path))
         self.status.setText(f"Збережено: {path}")
 
-    DEFAULT_SCANS_DIR = os.path.join(os.path.expanduser("~"), "Documents", "PDF Manager", "Скани")
+    DEFAULT_SCANS_DIR = os.path.join(os.path.expanduser("~"), "Documents", "Suviy", "Скани")
 
     def scans_dir(self):
         """Тека для сканів: обрана користувачем (QSettings `scan/dir`) або типова."""
@@ -512,7 +512,7 @@ class ScanWidget(QtWidgets.QWidget):
             self._refresh_scan_dir_label()
 
     def add_to_workspace(self):
-        """Зберігає скан у теці «Документи/PDF Manager/Скани» і передає в робочий простір."""
+        """Зберігає скан у теці «Документи/Suviy/Скани» і передає в робочий простір."""
         if not self.pages:
             return
         path = os.path.join(self.scans_dir(), datetime.now().strftime("Скан_%Y%m%d_%H%M%S.pdf"))

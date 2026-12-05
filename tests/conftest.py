@@ -13,7 +13,7 @@ import pytest  # noqa: E402
 def qapp():
     from PyQt5 import QtCore, QtWidgets
     # Ізолюємо QSettings від налаштувань користувача.
-    QtCore.QCoreApplication.setOrganizationName("pdf-manager-tests")
+    QtCore.QCoreApplication.setOrganizationName("suviy-tests")
     QtCore.QSettings.setPath(QtCore.QSettings.NativeFormat, QtCore.QSettings.UserScope,
                              tempfile.mkdtemp())
     QtCore.QSettings.setPath(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope,

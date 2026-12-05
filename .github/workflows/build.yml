@@ -5,14 +5,14 @@ name: Build and release
 #
 # Результат релізу (стабільні імена файлів - на них ведуть посилання в README
 # і шукає оновлення сама програма):
-#   PDFManager-Setup.exe             інсталятор Windows (підписаний через SignPath)
-#   PDFManager-windows-portable.zip  портативна збірка Windows
-#   PDFManager-x86_64.AppImage       Linux AppImage (оновлюється з програми)
-#   PDFManager-linux-portable.zip    портативна збірка Linux
+#   Suviy-Setup.exe             інсталятор Windows (підписаний через SignPath)
+#   Suviy-windows-portable.zip  портативна збірка Windows
+#   Suviy-x86_64.AppImage       Linux AppImage (оновлюється з програми)
+#   Suviy-linux-portable.zip    портативна збірка Linux
 #   SHA256SUMS.txt                   контрольні суми (звіряються при оновленні)
 #
 # Підпис SignPath вмикається автоматично, коли задано:
-#   vars.SIGNPATH_ORGANIZATION_ID, vars.SIGNPATH_PROJECT_SLUG (за замовч. pdf-manager),
+#   vars.SIGNPATH_ORGANIZATION_ID, vars.SIGNPATH_PROJECT_SLUG (за замовч. suviy),
 #   secrets.SIGNPATH_API_TOKEN. Без них збірка йде без підпису.
 on:
   push:
@@ -62,7 +62,7 @@ jobs:
     env:
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
       SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-      SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG || 'pdf-manager' }}
+      SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG || 'suviy' }}
       SIGNPATH_POLICY: ${{ startsWith(github.ref, 'refs/tags/') && 'release-signing' || 'test-signing' }}
     steps:
       - uses: actions/checkout@v4
@@ -84,14 +84,14 @@ jobs:
         run: uv sync
 
       # --onedir (а не --onefile): усі бібліотеки лежать окремими файлами в
-      # dist/PDFManager/_internal/. DejaVuSans.ttf та інсталятори Tesseract
+      # dist/Suviy/_internal/. DejaVuSans.ttf та інсталятори Tesseract
       # кладемо в modules/pdf_translator, бо там їх шукає код. --icon вшиває
       # іконку в сам .exe; --add-data кладе .ico у корінь для іконки вікна.
       - name: Build EXE
         run: |
-          uv run --with pyinstaller pyinstaller --onedir --windowed --name PDFManager `
-            --icon PDFManager.ico `
-            --add-data "PDFManager.ico;." `
+          uv run --with pyinstaller pyinstaller --onedir --windowed --name Suviy `
+            --icon Suviy.ico `
+            --add-data "Suviy.ico;." `
             --add-data "DejaVuSans.ttf;modules/pdf_translator" `
             --add-data "modules/pdf_translator/installers;modules/pdf_translator/installers" `
             --collect-all ctranslate2 --collect-all sentencepiece `
@@ -107,7 +107,7 @@ jobs:
           choco install tesseract -y --no-progress
           $src = "C:\Program Files\Tesseract-OCR"
           if (-not (Test-Path "$src\tesseract.exe")) { throw "Tesseract не встановився" }
-          $dst = "dist\PDFManager\tesseract"
+          $dst = "dist\Suviy\tesseract"
           New-Item -ItemType Directory -Force $dst | Out-Null
           Copy-Item "$src\*" $dst -Recurse -Force
           Get-ChildItem $dst -Filter *.exe | Where-Object { $_.Name -ne "tesseract.exe" } | Remove-Item -Force
@@ -130,18 +130,18 @@ jobs:
       - name: Prepare models folder and license
         shell: bash
         run: |
-          mkdir -p dist/PDFManager/models
-          cp models-README.txt dist/PDFManager/models/README.txt
-          cp LICENSE dist/PDFManager/LICENSE.txt
+          mkdir -p dist/Suviy/models
+          cp models-README.txt dist/Suviy/models/README.txt
+          cp LICENSE dist/Suviy/LICENSE.txt
 
-      # ---- Підпис PDFManager.exe (SignPath) ----
+      # ---- Підпис Suviy.exe (SignPath) ----
       - name: Upload unsigned app exe
         if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
         id: unsigned-app
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-app
-          path: dist/PDFManager/PDFManager.exe
+          path: dist/Suviy/Suviy.exe
 
       - name: Sign app exe (SignPath)
         if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
@@ -160,8 +160,8 @@ jobs:
         if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
         shell: pwsh
         run: |
-          if (-not (Test-Path signed-app\PDFManager.exe)) { throw "SignPath не повернув PDFManager.exe" }
-          Copy-Item signed-app\PDFManager.exe dist\PDFManager\PDFManager.exe -Force
+          if (-not (Test-Path signed-app\Suviy.exe)) { throw "SignPath не повернув Suviy.exe" }
+          Copy-Item signed-app\Suviy.exe dist\Suviy\Suviy.exe -Force
 
       # ---- Інсталятор (Inno Setup) ----
       - name: Build installer
@@ -171,7 +171,7 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC.exe не знайдено" }
           # Українська мова є не в кожній збірці Inno Setup - без неї лишаємо англійську.
-          $iss = "packaging\windows\PDFManager.iss"
+          $iss = "packaging\windows\Suviy.iss"
           $isl = "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\Ukrainian.isl"
           if (-not (Test-Path $isl)) {
             Write-Warning "Ukrainian.isl не знайдено - інсталятор лише англійською"
@@ -179,7 +179,7 @@ jobs:
           }
           $version = python -c "import runpy; print(runpy.run_path('version.py')['__version__'])"
           & $iscc "/DAppVersion=$version" $iss
-          if (-not (Test-Path dist-installer\PDFManager-Setup.exe)) { throw "Інсталятор не створено" }
+          if (-not (Test-Path dist-installer\Suviy-Setup.exe)) { throw "Інсталятор не створено" }
 
       # ---- Підпис інсталятора (SignPath) ----
       - name: Upload unsigned installer
@@ -188,7 +188,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-installer
-          path: dist-installer/PDFManager-Setup.exe
+          path: dist-installer/Suviy-Setup.exe
 
       - name: Sign installer (SignPath)
         if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
@@ -207,15 +207,15 @@ jobs:
         if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
         shell: pwsh
         run: |
-          if (-not (Test-Path signed-installer\PDFManager-Setup.exe)) { throw "SignPath не повернув інсталятор" }
-          Copy-Item signed-installer\PDFManager-Setup.exe dist-installer\PDFManager-Setup.exe -Force
+          if (-not (Test-Path signed-installer\Suviy-Setup.exe)) { throw "SignPath не повернув інсталятор" }
+          Copy-Item signed-installer\Suviy-Setup.exe dist-installer\Suviy-Setup.exe -Force
 
       - name: Package portable zip and collect release files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
-          Compress-Archive -Path dist/PDFManager -DestinationPath release/PDFManager-windows-portable.zip
-          Copy-Item dist-installer\PDFManager-Setup.exe release\PDFManager-Setup.exe
+          Compress-Archive -Path dist/Suviy -DestinationPath release/Suviy-windows-portable.zip
+          Copy-Item dist-installer\Suviy-Setup.exe release\Suviy-Setup.exe
           Get-ChildItem release | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
@@ -260,23 +260,23 @@ jobs:
 
       - name: Build binary
         run: |
-          uv run --with pyinstaller pyinstaller --onedir --windowed --name PDFManager \
-            --add-data "PDFManager.ico:." \
-            --add-data "PDFManager.png:." \
+          uv run --with pyinstaller pyinstaller --onedir --windowed --name Suviy \
+            --add-data "Suviy.ico:." \
+            --add-data "Suviy.png:." \
             --add-data "DejaVuSans.ttf:modules/pdf_translator" \
             --add-data "modules/pdf_translator/installers:modules/pdf_translator/installers" \
             --collect-all ctranslate2 --collect-all sentencepiece \
             --collect-all pptx --collect-all docx --collect-all pdf2docx --collect-all zeroconf \
             main.py
-          mkdir -p dist/PDFManager/models
-          cp models-README.txt dist/PDFManager/models/README.txt
-          cp LICENSE dist/PDFManager/LICENSE.txt
+          mkdir -p dist/Suviy/models
+          cp models-README.txt dist/Suviy/models/README.txt
+          cp LICENSE dist/Suviy/LICENSE.txt
 
       # Бінарник має запускатися і не падати одразу (типова проблема
       # "заморожених" Qt-застосунків - відсутня системна бібліотека).
       - name: Smoke test built binary
         run: |
-          QT_QPA_PLATFORM=offscreen ./dist/PDFManager/PDFManager &
+          QT_QPA_PLATFORM=offscreen ./dist/Suviy/Suviy &
           APP_PID=$!
           sleep 5
           if kill -0 "$APP_PID" 2>/dev/null; then
@@ -291,8 +291,8 @@ jobs:
         run: |
           bash packaging/linux/build_appimage.sh
           mkdir -p release
-          mv PDFManager-x86_64.AppImage release/
-          (cd dist && zip -qr ../release/PDFManager-linux-portable.zip PDFManager)
+          mv Suviy-x86_64.AppImage release/
+          (cd dist && zip -qr ../release/Suviy-linux-portable.zip Suviy)
           ls -la release
 
       - uses: actions/upload-artifact@v4
@@ -321,15 +321,15 @@ jobs:
       - name: Checksums
         working-directory: release
         run: |
-          sha256sum PDFManager-* > SHA256SUMS.txt
+          sha256sum Suviy-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       # Підтвердження походження: перевірка командою
-      #   gh attestation verify <файл> --repo reeperetter/pdf-manager
+      #   gh attestation verify <файл> --repo reeperetter/suviy
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: 'release/PDFManager-*'
+          subject-path: 'release/Suviy-*'
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

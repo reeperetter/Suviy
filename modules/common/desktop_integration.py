@@ -13,8 +13,8 @@ import sys
 
 from modules.common.crashlog import logger
 
-APP_ID = "pdfmanager"            # ім'я .desktop-файлу й іконки; також app_id у Wayland
-WM_CLASS = "PDFManager"          # WM_CLASS на X11 (ім'я виконуваного файлу)
+APP_ID = "suviy"            # ім'я .desktop-файлу й іконки; також app_id у Wayland
+WM_CLASS = "Suviy"          # WM_CLASS на X11 (ім'я виконуваного файлу)
 
 
 def appimage_path():
@@ -39,7 +39,7 @@ def desktop_entry(exec_path):
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=PDF Manager\n"
+        "Name=Suviy\n"
         "Comment=Обʼєднання, розділення, OCR, переклад і редагування PDF\n"
         f"Exec={quoted} %F\n"
         f"Icon={APP_ID}\n"
@@ -53,7 +53,7 @@ def desktop_entry(exec_path):
 def _bundled_icon():
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__)))))
-    p = os.path.join(base, "PDFManager.png")
+    p = os.path.join(base, "Suviy.png")
     return p if os.path.isfile(p) else None
 
 

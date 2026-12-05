@@ -17,16 +17,16 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 
-from version import REPO, __version__
+from version import RELEASES_URL, REPO, __version__  # noqa: F401 (RELEASES_URL використовує ui)
 
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 
 # Стабільні імена файлів релізу (на них же ведуть посилання в README).
-WIN_SETUP = "PDFManager-Setup.exe"
-WIN_PORTABLE = "PDFManager-windows-portable.zip"
-LINUX_APPIMAGE = "PDFManager-x86_64.AppImage"
-LINUX_PORTABLE = "PDFManager-linux-portable.zip"
+WIN_SETUP = "Suviy-Setup.exe"
+WIN_PORTABLE = "Suviy-windows-portable.zip"
+LINUX_APPIMAGE = "Suviy-x86_64.AppImage"
+LINUX_PORTABLE = "Suviy-linux-portable.zip"
 SUMS_NAME = "SHA256SUMS.txt"
 
 CHECK_INTERVAL_SEC = 20 * 3600          # перевіряти не частіше, ніж раз на ~добу
@@ -119,7 +119,7 @@ def parse_release(data):
 
 def _request(url, timeout):
     req = urllib.request.Request(url, headers={
-        "User-Agent": f"PDFManager/{__version__}",
+        "User-Agent": f"Suviy/{__version__}",
         "Accept": "application/vnd.github+json",
     })
     return urllib.request.urlopen(req, timeout=timeout)

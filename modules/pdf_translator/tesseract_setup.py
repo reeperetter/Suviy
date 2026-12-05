@@ -24,7 +24,7 @@ def _refresh_path_from_registry():
     системний, і користувацький).
 
     os.environ["PATH"] успадковується ОДИН РАЗ при старті процесу -
-    якщо після запуску PDFManager.exe winget дописав Tesseract у PATH
+    якщо після запуску Suviy.exe winget дописав Tesseract у PATH
     (системний чи користувацький), поточний процес цього не побачить,
     доки його не перезапустять. shutil.which("tesseract") у такому разі
     мовчки не знаходить щойно встановлений бінарник, і find_tesseract_cmd()
@@ -132,13 +132,13 @@ def find_tesseract_cmd():
     """Шукає бінарник tesseract.
 
     Порядок пошуку: 1) портативний Tesseract у теці "tesseract" поруч з
-    PDFManager.exe (його кладе збірка - користувачам нічого не треба
+    Suviy.exe (його кладе збірка - користувачам нічого не треба
     встановлювати); 2) системний tesseract з PATH (типовий сценарій під час
     розробки на Linux: `sudo apt install tesseract-ocr tesseract-ocr-ukr
     tesseract-ocr-rus`); 3) типові шляхи встановлення на Windows, де
     інсталятор не завжди дописує програму в PATH."""
     exe_name = "tesseract.exe" if os.name == "nt" else "tesseract"
-    # Портативна збірка: тека "tesseract" ПОРЯД з PDFManager.exe (її кладе
+    # Портативна збірка: тека "tesseract" ПОРЯД з Suviy.exe (її кладе
     # build.yml), а також (для сумісності) поруч зі скриптом.
     exe_dir = (os.path.dirname(os.path.abspath(sys.executable))
                if getattr(sys, "frozen", False) else _PROJECT_ROOT)
@@ -258,7 +258,7 @@ def _user_tessdata_root():
     else:
         base = os.environ.get("XDG_DATA_HOME") or os.path.join(
             os.path.expanduser("~"), ".local", "share")
-    return os.path.join(base, "PDFManager", "tesseract-data")
+    return os.path.join(base, "Suviy", "tesseract-data")
 
 
 USER_TESSDATA_ROOT = _user_tessdata_root()
@@ -325,7 +325,7 @@ def _download_traineddata(lang, dst, cancel_event=None, byte_cb=None):
     url = _TESSDATA_FAST_URL.format(lang=lang)
     tmp = dst + ".part"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "PDFManager"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Suviy"})
         with urllib.request.urlopen(req, timeout=60) as resp:
             expected = int(resp.headers.get("Content-Length") or 0)
             got = 0

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=PDF Manager
+Name=Suviy
 Comment=Обʼєднання, розділення, OCR, переклад і редагування PDF
-Exec=PDFManager %F
-Icon=pdfmanager
+Exec=Suviy %F
+Icon=suviy
 Terminal=false
 Categories=Office;Utility;
 MimeType=application/pdf;
-StartupWMClass=PDFManager
+StartupWMClass=Suviy

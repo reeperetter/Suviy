@@ -44,16 +44,31 @@ def _linux_openers(target):
             yield list(cmd) + [target]
 
 
-def _launch(cmd):
-    """Запускає без очікування; True, якщо процес стартував."""
+def _launch(cmd, wait=2.0):
+    """Запускає програму; True, якщо вона стартувала і не впала одразу.
+
+    Раніше достатньо було, щоб процес просто запустився, і кнопка здавалась
+    «мертвою»: xdg-open міг одразу завершитись з помилкою (немає браузера за
+    замовчуванням, зламане оточення). Тепер коротко чекаємо код завершення:
+    ненульовий означає невдачу, і ми пробуємо наступний спосіб.
+    """
     try:
-        subprocess.Popen(cmd, env=clean_env(), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, close_fds=True)
-        return True
+        proc = subprocess.Popen(cmd, env=clean_env(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True, close_fds=True)
     except OSError as e:
         logger.info("Не вдалося запустити %s: %s", cmd[0], e)
         return False
+    try:
+        code = proc.wait(timeout=wait)
+    except subprocess.TimeoutExpired:
+        return True                      # ще працює (наприклад, браузер стартує) - добре
+    except AttributeError:
+        return True                      # (підміна Popen у тестах)
+    if code != 0:
+        logger.info("%s завершився з кодом %s", cmd[0], code)
+        return False
+    return True
 
 
 def _open(target, is_url):

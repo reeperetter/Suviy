@@ -9,7 +9,7 @@ from settings_page import SettingsPage
 class MainHubWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PDF Manager")
+        self.setWindowTitle("Suviy")
         self.resize(1350, 880)
         self.setMinimumSize(1000, 650)
 

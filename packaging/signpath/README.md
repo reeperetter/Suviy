@@ -5,8 +5,8 @@ Slug-и мають збігатися з тими, що вказані в `.gith
 
 | Файл | Slug | Що підписує |
 |---|---|---|
-| `app.xml` | `app` | `PDFManager.exe` усередині теки програми |
-| `installer.xml` | `installer` | `PDFManager-Setup.exe` |
+| `app.xml` | `app` | `Suviy.exe` усередині теки програми |
+| `installer.xml` | `installer` | `Suviy-Setup.exe` |
 
 Політики підпису: `test-signing` (тестовий сертифікат) і `release-signing`
 (реальний сертифікат SignPath Foundation, ручне схвалення).

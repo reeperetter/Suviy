@@ -14,7 +14,7 @@ from modules.updater.core import (
 def _release_json(tag="v1.2.0", **extra):
     base = {
         "tag_name": tag, "draft": False, "prerelease": False, "body": "Нове",
-        "html_url": "https://github.com/reeperetter/pdf-manager/releases/tag/" + tag,
+        "html_url": "https://github.com/reeperetter/suviy/releases/tag/" + tag,
         "assets": [
             {"name": core.WIN_SETUP, "size": 10,
              "browser_download_url": core.DOWNLOAD_PREFIX + f"{tag}/{core.WIN_SETUP}"},
@@ -57,8 +57,8 @@ def test_parse_release_filters_drafts_and_prereleases():
 
 def test_parse_sums():
     h = "a" * 64
-    out = parse_sums(f"{h}  PDFManager-Setup.exe\n{h.upper()} *file two.zip\nbad line\n")
-    assert out == {"PDFManager-Setup.exe": h, "file two.zip": h}
+    out = parse_sums(f"{h}  Suviy-Setup.exe\n{h.upper()} *file two.zip\nbad line\n")
+    assert out == {"Suviy-Setup.exe": h, "file two.zip": h}
 
 
 def test_asset_for_kinds():
@@ -167,7 +167,7 @@ def test_download_can_be_cancelled(monkeypatch, tmp_path):
 
 
 def test_apply_appimage_replaces_file(monkeypatch, tmp_path):
-    target = tmp_path / "PDFManager.AppImage"
+    target = tmp_path / "Suviy.AppImage"
     target.write_bytes(b"old")
     new = tmp_path / "new.part"
     new.write_bytes(b"new")

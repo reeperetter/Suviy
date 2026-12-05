@@ -60,7 +60,7 @@ def test_settings_open_button_reports_failure(qapp, monkeypatch, tmp_path):
 def test_desktop_integration_writes_entry_and_icon(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(di, "_refresh_caches", lambda: None)
-    appimage = tmp_path / "my apps" / "PDF Manager.AppImage"
+    appimage = tmp_path / "my apps" / "Suviy.AppImage"
     appimage.parent.mkdir()
     appimage.write_bytes(b"x")
     icon = tmp_path / "i.png"
@@ -69,7 +69,7 @@ def test_desktop_integration_writes_entry_and_icon(tmp_path, monkeypatch):
     path = di.integrate(str(appimage), str(icon))
     text = open(path, encoding="utf-8").read()
     assert f'Exec="{appimage}" %F' in text           # шлях із пробілом - у лапках
-    assert "Icon=pdfmanager" in text and "StartupWMClass=PDFManager" in text
+    assert "Icon=suviy" in text and "StartupWMClass=Suviy" in text
     assert open(di.icon_file(), "rb").read() == b"png"
     assert di.is_integrated(str(appimage))
     assert not di.is_integrated(str(tmp_path / "moved.AppImage"))    # файл перенесли -> застарів
@@ -82,3 +82,35 @@ def test_app_icon_png_exists_and_loads(qapp):
     import main
     assert os.path.isfile(main.APP_ICON_PNG)
     assert not QtGui.QIcon(main.APP_ICON_PNG).isNull()
+
+
+def test_failed_opener_falls_through_to_next(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(opener.shutil, "which", lambda n: "/usr/bin/" + n)
+    tried = []
+
+    class P:
+        def __init__(self, cmd, **kw):
+            tried.append(cmd[0])
+            self.code = 3 if cmd[0] == "xdg-open" else 0
+
+        def wait(self, timeout=None):
+            return self.code
+
+    monkeypatch.setattr(opener.subprocess, "Popen", P)
+    assert opener.open_url("https://example.com")
+    assert tried[:2] == ["xdg-open", "gio"]       # xdg-open упав -> спробовано gio
+
+
+def test_release_page_button_never_silent(qapp, monkeypatch):
+    from modules.updater import ui
+    shown = []
+    monkeypatch.setattr(opener, "open_url", lambda u: False)
+    monkeypatch.setattr(ui.QtWidgets.QMessageBox, "information", lambda *a, **k: shown.append(a[2]))
+    ctrl = ui.UpdateController()
+    msgs = []
+    ctrl.status.connect(msgs.append)
+    ctrl.open_release_page()
+    assert shown and "github.com" in shown[0]
+    assert msgs and "скопійовано" in msgs[0]
+    assert "github.com" in qapp.clipboard().text()

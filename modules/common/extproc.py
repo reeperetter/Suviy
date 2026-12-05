@@ -28,7 +28,7 @@ def install():
     очищене середовище. Безпечно викликати повторно."""
     if not (getattr(sys, "frozen", False) and sys.platform.startswith("linux")):
         return False
-    if getattr(subprocess.Popen, "_pdfmanager_patched", False):
+    if getattr(subprocess.Popen, "_suviy_patched", False):
         return True
     original = subprocess.Popen.__init__
 
@@ -38,5 +38,5 @@ def install():
         original(self, *args, **kwargs)
 
     subprocess.Popen.__init__ = patched
-    subprocess.Popen._pdfmanager_patched = True
+    subprocess.Popen._suviy_patched = True
     return True

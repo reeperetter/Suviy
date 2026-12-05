@@ -47,7 +47,7 @@ def hf_server(monkeypatch, tmp_path):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(nllb, "HF_ENDPOINT", f"http://127.0.0.1:{srv.server_port}")
-    monkeypatch.setenv("PDFMANAGER_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("SUVIY_MODELS_DIR", str(tmp_path / "models"))
     yield files
     srv.shutdown()
 
@@ -179,7 +179,7 @@ def test_translator_sends_normalized_text_to_model(fake_translator):
 
 def test_model_selection_is_persisted_and_isolated(qapp, monkeypatch, tmp_path):
     from modules.common.settings import app_settings
-    monkeypatch.setenv("PDFMANAGER_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("SUVIY_MODELS_DIR", str(tmp_path / "models"))
     app_settings().remove(nllb.SETTING_KEY)
     assert nllb.active_model_id() == nllb.DEFAULT_MODEL
     assert len({m.subdir for m in nllb.MODELS}) == len(nllb.MODELS)

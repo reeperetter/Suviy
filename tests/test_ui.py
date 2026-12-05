@@ -67,7 +67,7 @@ def test_settings_page_workers_and_model_state(qapp, monkeypatch, tmp_path):
     from modules.pdf_translator import nllb
     from modules.pdf_translator.ocr import ocr_worker_count
 
-    monkeypatch.setenv("PDFMANAGER_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("SUVIY_MODELS_DIR", str(tmp_path / "models"))
     app_settings().setValue("ocr/workers", 0)
     w = hub_window.MainHubWindow()
     page = w.settings_page

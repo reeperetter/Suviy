@@ -65,7 +65,15 @@ class UpdateController(QtCore.QObject):
     # ---------------------------------------------------- встановлення --
     def open_release_page(self, rel=None):
         rel = rel or self.release
-        opener.open_url(rel.page_url if rel else core.RELEASES_URL)
+        url = rel.page_url if rel else core.RELEASES_URL
+        if opener.open_url(url):
+            return
+        # Браузер не відкрився: кнопка не повинна «мовчати» - даємо адресу й копіюємо її.
+        QtWidgets.QApplication.clipboard().setText(url)
+        self.status.emit(f"Не вдалося відкрити браузер. Адресу скопійовано: {url}")
+        QtWidgets.QMessageBox.information(
+            QtWidgets.QApplication.activeWindow(), "Сторінка завантажень",
+            f"Не вдалося відкрити браузер автоматично.\nАдресу скопійовано в буфер обміну:\n\n{url}")
 
     def install(self, rel, parent_widget):
         """Завантажує й ставить оновлення (лише після натискання користувачем)."""
@@ -88,7 +96,7 @@ class UpdateController(QtCore.QObject):
                 target = core.appimage_target()
                 dest = target + ".new"
             else:
-                dest = os.path.join(tempfile.mkdtemp(prefix="pdfmanager-update-"), name)
+                dest = os.path.join(tempfile.mkdtemp(prefix="suviy-update-"), name)
         except core.UpdateError as e:
             QtWidgets.QMessageBox.warning(parent_widget, "Оновлення", str(e))
             return
@@ -153,7 +161,7 @@ class UpdateBanner(QtWidgets.QFrame):
 
     def show_release(self, rel):
         self._rel = rel
-        self.label.setText(f"Доступна нова версія PDF Manager {rel.version} "
+        self.label.setText(f"Доступна нова версія Suviy {rel.version} "
                            f"(у вас {__version__}).")
         self.show()
 

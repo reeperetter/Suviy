@@ -5,6 +5,7 @@ description = "OCR + офлайн-переклад PDF (Tesseract, NLLB-200, PyQ
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "certifi>=2024.2.2",
     "ctranslate2>=4.0,<5",
     "langdetect>=1.0.9",
     "numpy>=1.26",

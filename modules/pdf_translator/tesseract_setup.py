@@ -322,11 +322,13 @@ def _download_traineddata(lang, dst, cancel_event=None, byte_cb=None):
     HTML-сторінка помилки (мережеві фільтри/проксі)."""
     import urllib.request
 
+    from modules.common import net
+
     url = _TESSDATA_FAST_URL.format(lang=lang)
     tmp = dst + ".part"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Suviy"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with net.urlopen(req, timeout=60) as resp:
             expected = int(resp.headers.get("Content-Length") or 0)
             got = 0
             with open(tmp, "wb") as f:

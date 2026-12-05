@@ -17,6 +17,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 
+from modules.common import net
 from version import RELEASES_URL, REPO, __version__  # noqa: F401 (RELEASES_URL використовує ui)
 
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -122,7 +123,7 @@ def _request(url, timeout):
         "User-Agent": f"Suviy/{__version__}",
         "Accept": "application/vnd.github+json",
     })
-    return urllib.request.urlopen(req, timeout=timeout)
+    return net.urlopen(req, timeout=timeout)
 
 
 def fetch_latest(timeout=8):

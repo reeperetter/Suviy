@@ -35,6 +35,7 @@ import threading
 import urllib.request
 from dataclasses import dataclass
 
+from modules.common import net
 from modules.common.crashlog import logger, memory_status, memory_text
 from modules.common.settings import app_settings
 from .text_prep import prepare
@@ -211,7 +212,7 @@ def download_target(model_id=None):
 # --------------------------------------------------------- завантаження --
 def _http_json(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "Suviy"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with net.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
 
@@ -240,7 +241,7 @@ def _download_file(url, dest, expected_size, sha256, on_bytes, cancel_event):
     if start:
         headers["Range"] = f"bytes={start}-"
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with net.urlopen(req, timeout=60) as r:
         if start and r.status != 206:
             start = 0  # сервер не підтримує докачування
         mode = "ab" if start else "wb"

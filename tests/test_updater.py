@@ -14,7 +14,7 @@ from modules.updater.core import (
 def _release_json(tag="v1.2.0", **extra):
     base = {
         "tag_name": tag, "draft": False, "prerelease": False, "body": "Нове",
-        "html_url": "https://github.com/reeperetter/suviy/releases/tag/" + tag,
+        "html_url": "https://github.com/reeperetter/Suviy/releases/tag/" + tag,
         "assets": [
             {"name": core.WIN_SETUP, "size": 10,
              "browser_download_url": core.DOWNLOAD_PREFIX + f"{tag}/{core.WIN_SETUP}"},

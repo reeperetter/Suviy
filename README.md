@@ -8,13 +8,13 @@
 
 <sub>Назва: *сувій* - скручений рукопис, з якого колись «читали» документи. Раніше проєкт називався PDF Manager.</sub>
 
-[![Останній реліз](https://img.shields.io/github/v/release/reeperetter/suviy?label=%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F)](https://github.com/reeperetter/suviy/releases/latest)
+[![Останній реліз](https://img.shields.io/github/v/release/reeperetter/Suviy?label=%D0%B2%D0%B5%D1%80%D1%81%D1%96%D1%8F)](https://github.com/reeperetter/Suviy/releases/latest)
 [![Ліцензія: AGPL-3.0](https://img.shields.io/badge/%D0%BB%D1%96%D1%86%D0%B5%D0%BD%D0%B7%D1%96%D1%8F-AGPL--3.0-blue)](LICENSE)
 ![Платформи](https://img.shields.io/badge/%D0%BF%D0%BB%D0%B0%D1%82%D1%84%D0%BE%D1%80%D0%BC%D0%B8-Windows%20%7C%20Linux-lightgrey)
 
 [![Підтримати reeperetter](https://img.shields.io/badge/Donate-donatr.ee-6C5CE7?style=for-the-badge)](https://donatr.ee/reeperetter)
 
-![Suviy](docs/screenshot.png)
+![Suviy](docs/suviy-screenshot.png)
 
 </div>
 
@@ -22,12 +22,12 @@
 
 | Система | Файл | Що це |
 |---|---|---|
-| **Windows 10/11** | [**Suviy-Setup.exe**](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-Setup.exe) | Інсталятор. **Рекомендовано**: без прав адміністратора, оновлюється з програми. |
-| Windows | [Suviy-windows-portable.zip](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-windows-portable.zip) | Портативна версія: розпакуйте й запустіть `Suviy.exe`. |
-| **Linux (64-біт)** | [**Suviy-x86_64.AppImage**](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-x86_64.AppImage) | Один файл. `chmod +x Suviy-x86_64.AppImage` і запуск; оновлюється з програми. |
-| Linux | [Suviy-linux-portable.zip](https://github.com/reeperetter/suviy/releases/latest/download/Suviy-linux-portable.zip) | Портативна версія (тека). |
+| **Windows 10/11** | [**Suviy-Setup.exe**](https://github.com/reeperetter/Suviy/releases/latest/download/Suviy-Setup.exe) | Інсталятор. **Рекомендовано**: без прав адміністратора, оновлюється з програми. |
+| Windows | [Suviy-windows-portable.zip](https://github.com/reeperetter/Suviy/releases/latest/download/Suviy-windows-portable.zip) | Портативна версія: розпакуйте й запустіть `Suviy.exe`. |
+| **Linux (64-біт)** | [**Suviy-x86_64.AppImage**](https://github.com/reeperetter/Suviy/releases/latest/download/Suviy-x86_64.AppImage) | Один файл. `chmod +x Suviy-x86_64.AppImage` і запуск; оновлюється з програми. |
+| Linux | [Suviy-linux-portable.zip](https://github.com/reeperetter/Suviy/releases/latest/download/Suviy-linux-portable.zip) | Портативна версія (тека). |
 
-Усі версії та історія змін: [сторінка релізів](https://github.com/reeperetter/suviy/releases).
+Усі версії та історія змін: [сторінка релізів](https://github.com/reeperetter/Suviy/releases).
 Нічого встановлювати окремо не треба: у збірку для Windows вже входить розпізнавання тексту (Tesseract).
 
 ### Попередження Windows (SmartScreen)
@@ -51,7 +51,7 @@ Get-FileHash .\Suviy-Setup.exe -Algorithm SHA256
 # Linux
 sha256sum -c --ignore-missing SHA256SUMS.txt
 # Підтвердження походження (потрібен GitHub CLI):
-gh attestation verify Suviy-x86_64.AppImage --repo reeperetter/suviy
+gh attestation verify Suviy-x86_64.AppImage --repo reeperetter/Suviy
 ```
 
 ## Можливості
@@ -155,8 +155,8 @@ gh attestation verify Suviy-x86_64.AppImage --repo reeperetter/suviy
 Потрібні Python 3.12+ та [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/reeperetter/suviy.git
-cd suviy
+git clone https://github.com/reeperetter/Suviy.git
+cd Suviy
 uv sync
 uv run python main.py
 ```
@@ -230,7 +230,7 @@ Suviy - безкоштовна програма з відкритим кодом
 
 Наведіть камеру телефону на QR-код або натисніть на посилання. Дякую!
 
-Не маєте можливості донатити - теж допоможете: поставте зірку ⭐ репозиторію, розкажіть друзям або повідомте про помилку в [issues](https://github.com/reeperetter/suviy/issues).
+Не маєте можливості донатити - теж допоможете: поставте зірку ⭐ репозиторію, розкажіть друзям або повідомте про помилку в [issues](https://github.com/reeperetter/Suviy/issues).
 
 </td>
 </tr>
@@ -238,4 +238,4 @@ Suviy - безкоштовна програма з відкритим кодом
 
 ## Проблеми та пропозиції
 
-Знайшли помилку або маєте ідею? Створіть [issue](https://github.com/reeperetter/suviy/issues). Додайте версію програми (**Налаштування → Про програму**), систему і, якщо можна, файл журналу (**Налаштування → Відкрити теку журналів**).
+Знайшли помилку або маєте ідею? Створіть [issue](https://github.com/reeperetter/Suviy/issues). Додайте версію програми (**Налаштування → Про програму**), систему і, якщо можна, файл журналу (**Налаштування → Відкрити теку журналів**).

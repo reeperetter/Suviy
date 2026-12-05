@@ -4,5 +4,5 @@
 робиться тегом `v<версія>`; CI перевіряє, що тег збігається з цим файлом.
 """
 __version__ = "1.0.0"
-REPO = "reeperetter/suviy"
+REPO = "reeperetter/Suviy"
 RELEASES_URL = f"https://github.com/{REPO}/releases"

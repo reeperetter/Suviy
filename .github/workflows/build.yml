@@ -325,7 +325,7 @@ jobs:
           cat SHA256SUMS.txt
 
       # Підтвердження походження: перевірка командою
-      #   gh attestation verify <файл> --repo reeperetter/suviy
+      #   gh attestation verify <файл> --repo reeperetter/Suviy
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:

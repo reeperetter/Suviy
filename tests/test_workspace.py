@@ -652,3 +652,15 @@ def test_spm_loads_from_non_ascii_dir(tmp_path):
     sp = load_spm(str(d))
     assert sp.encode("привіт hello", out_type=str)
     assert ascii_safe_dir(str(d)) == str(d) or ascii_safe_dir(str(d)).isascii()
+
+
+def test_file_list_shows_several_files_by_default(qapp):
+    """Список файлів не повинен стискатися до одного рядка (регресія зі скарги)."""
+    from modules.workspace.workspace_page import WorkspacePage
+    page = WorkspacePage()
+    page.resize(1250, 800)
+    page.show()
+    for _ in range(10):
+        qapp.processEvents()
+    assert page.list.viewport().height() >= 150
+    page.close()

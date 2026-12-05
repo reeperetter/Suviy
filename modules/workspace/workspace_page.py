@@ -138,7 +138,7 @@ class WorkspacePage(QtWidgets.QWidget):
         left.setChildrenCollapsible(False)
         left.setMinimumWidth(540)
         files_w = QtWidgets.QWidget()
-        files_w.setMinimumHeight(150)
+        files_w.setMinimumHeight(300)
         ll = QtWidgets.QVBoxLayout(files_w)
         ll.setContentsMargins(0, 0, 8, 0)
         row = QtWidgets.QHBoxLayout()
@@ -154,6 +154,7 @@ class WorkspacePage(QtWidgets.QWidget):
         self.list = _FileList()
         self.list.files_dropped.connect(self.add_paths)
         self.list.itemSelectionChanged.connect(self._selection_changed)
+        self.list.setMinimumHeight(170)       # щонайменше ~5 файлів видно без прокрутки
         ll.addWidget(self.list, 1)
         tools = QtWidgets.QHBoxLayout()
         for text, slot, name, icon, tip in (("", lambda: self._move(-1), "BtnSecondary", "arrow_up", "Вгору"),
@@ -271,12 +272,21 @@ class WorkspacePage(QtWidgets.QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         scroll.setWidget(self.actions_box)
-        scroll.setMinimumHeight(220)
+        scroll.setMinimumHeight(200)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         left.addWidget(scroll)
-        left.setStretchFactor(0, 1)
-        left.setStretchFactor(1, 0)
-        left.setSizes([200, 640])
+        left.setStretchFactor(0, 3)
+        left.setStretchFactor(1, 2)
+        left.setSizes([420, 400])
+        self._left_split = left
+        state = app_settings().value("workspace/left_split")
+        if state:
+            try:
+                left.restoreState(state)
+            except TypeError:
+                pass
+        left.splitterMoved.connect(lambda *_: app_settings().setValue(
+            "workspace/left_split", left.saveState()))
         split.addWidget(self.preview)
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)

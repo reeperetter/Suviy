@@ -249,8 +249,9 @@ def scanner_from_address(text, timeout=10):
 
 
 # ------------------------------------------------------------ пошук --
-# Порти, на яких МФП віддають eSCL (HP/Canon/Epson/Brother - 80/443, інші - 8080).
-PROBE_PORTS = (80, 443, 8080)
+# Порти, на яких МФП віддають eSCL: 80/443 (більшість), 8080/8443 і нестандартні
+# (9095, 8000) - деякі виробники, зокрема Kyocera, не використовують 80.
+PROBE_PORTS = (80, 443, 8080, 8443, 9095, 8000)
 ESCL_PATH = "/eSCL"
 MAX_RANGE_HOSTS = 4096
 # mDNS: прямі оголошення сканерів + принтерні сервіси (за ними шукаємо eSCL на тих самих IP).
@@ -337,8 +338,12 @@ def _port_open(ip, port, timeout):
 
 def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
     """Перевіряє, чи відповідає ip за eSCL на типових портах -> Scanner | None."""
-    for port in ports:
-        if not _port_open(ip, port, connect_timeout):
+    # Порти перевіряємо паралельно: закритий порт не гальмує пошук (6 портів - не 6x0.6 с).
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(ports)) as pool:
+        opened = list(pool.map(lambda p: _port_open(ip, p, connect_timeout), ports))
+    for port, is_open in zip(ports, opened):
+        if not is_open:
             continue
         for scheme in (("https", "http") if port in (443, 8443) else ("http", "https")):
             base = f"{scheme}://{ip}:{port}{ESCL_PATH}"
@@ -381,6 +386,10 @@ def probe_hosts(hosts, cancel_event=None, progress=None, workers=64):
     return out
 
 
+# Підсумок останнього mDNS-пошуку для звіту (оголошено / не відповіли на запит).
+_MDNS_STATS = {"announced": 0, "failed": []}
+
+
 def _discover_mdns(timeout, cancel_event, found, hint_hosts, lock):
     """mDNS: сканери (_uscan) + підказки (IP принтерів). Розпізнавання - паралельно."""
     from concurrent.futures import ThreadPoolExecutor
@@ -400,6 +409,9 @@ def _discover_mdns(timeout, cancel_event, found, hint_hosts, lock):
                 break
         if info is None:
             logger.info("mDNS: %s не відповів на запит", name)
+            if type_ in SERVICE_TYPES:
+                with lock:
+                    _MDNS_STATS["failed"].append(name.split("._")[0])
             return
         addrs = [a for a in info.parsed_addresses() if ":" not in a]      # IPv4
         if not addrs:
@@ -421,6 +433,9 @@ def _discover_mdns(timeout, cancel_event, found, hint_hosts, lock):
         def add_service(self, zc_, type_, name):
             if (type_, name) not in seen:
                 seen.add((type_, name))
+                if type_ in SERVICE_TYPES:
+                    with lock:
+                        _MDNS_STATS["announced"] += 1
                 futures.append(pool.submit(resolve, type_, name))
 
         def update_service(self, zc_, type_, name):
@@ -459,6 +474,7 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
     """
     found, hint_hosts, lock = {}, set(), threading.Lock()
     notes, errors = [], []
+    _MDNS_STATS["announced"], _MDNS_STATS["failed"] = 0, []
 
     mdns_thread = None
     try:
@@ -508,7 +524,13 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
             from_mdns.add(host)
     result = DiscoveryResult(sorted(by_host.values(), key=lambda s: (s.name.lower(), s.base_url)))
     mdns_n = len({urllib.parse.urlparse(s.base_url).hostname for s in found.values()})
-    report = [f"mDNS: {mdns_n}", f"перевірка адрес: {len(probed)}"] + notes + errors
+    mdns_txt = f"mDNS: {mdns_n}"
+    if _MDNS_STATS["announced"]:
+        mdns_txt += f" (оголошень {_MDNS_STATS['announced']}"
+        if _MDNS_STATS["failed"]:
+            mdns_txt += f", без відповіді: {', '.join(_MDNS_STATS['failed'])}"
+        mdns_txt += ")"
+    report = [mdns_txt, f"перевірка адрес: {len(probed)}"] + notes + errors
     result.report = "; ".join(report)
     logger.info("Пошук сканерів: %d (%s)", len(result), result.report)
     return result

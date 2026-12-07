@@ -269,3 +269,25 @@ def test_discover_dedups_mdns_and_probe(fake_mfp, monkeypatch):
                         lambda ip, ports=(port,), **k: _orig_probe(ip, ports=(port,), **k))
     res = escl.discover(timeout=0.2, deep=False, extra_targets=["127.0.0.1"])
     assert len(res) == 1 and res[0].name == "Kyocera ECOSYS M2040dn"     # один пристрій, назва з mDNS
+
+
+def test_probe_ports_cover_non_standard_escl_ports():
+    assert 9095 in escl.PROBE_PORTS and 80 in escl.PROBE_PORTS and 443 in escl.PROBE_PORTS
+
+
+def test_probe_checks_ports_in_parallel(monkeypatch):
+    import time as _t
+    monkeypatch.setattr(escl, "_port_open", lambda ip, p, t: (_t.sleep(0.3), False)[1])
+    t0 = _t.monotonic()
+    assert escl.probe_host("10.255.255.1") is None
+    assert _t.monotonic() - t0 < 0.9      # 6 портів по 0.3 с послідовно було б 1.8 с
+
+
+def test_report_mentions_unresolved_mdns(monkeypatch):
+    def fake_mdns(timeout, cancel, found, hints, lock):
+        escl._MDNS_STATS["announced"] = 2
+        escl._MDNS_STATS["failed"].append("Kyocera ECOSYS M2040dn")
+    monkeypatch.setattr(escl, "_discover_mdns", fake_mdns)
+    monkeypatch.setattr(escl, "_own_ips", lambda: [])
+    res = escl.discover(timeout=0.1, deep=False)
+    assert "оголошень 2" in res.report and "без відповіді: Kyocera ECOSYS M2040dn" in res.report

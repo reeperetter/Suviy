@@ -86,6 +86,13 @@ class ScanWidget(QtWidgets.QWidget):
         self.status.setObjectName("MutedLabel")
         self.status.setWordWrap(True)
         bl.addWidget(self.status)
+        # Звіт пошуку лишається видимим (статус перезаписується іншими повідомленнями).
+        self.report_label = QtWidgets.QLabel("")
+        self.report_label.setObjectName("MutedLabel")
+        self.report_label.setWordWrap(True)
+        self.report_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.report_label.setVisible(False)
+        bl.addWidget(self.report_label)
         left.addWidget(box)
 
         opts = QtWidgets.QGroupBox("Параметри")
@@ -237,6 +244,9 @@ class ScanWidget(QtWidgets.QWidget):
         for s in found:
             self._add_scanner(s, select=False)
         report = getattr(self, "_report", "")
+        if report:
+            self.report_label.setText("Звіт пошуку: " + report)
+            self.report_label.setVisible(True)
         if found:
             self.status.setText(f"Знайдено: {len(found)}. ({report})" if report
                                 else f"Знайдено: {len(found)}.")

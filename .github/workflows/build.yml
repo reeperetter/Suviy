@@ -142,6 +142,7 @@ jobs:
         with:
           name: unsigned-app
           path: dist/Suviy/Suviy.exe
+          retention-days: 1
 
       - name: Sign app exe (SignPath)
         if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
@@ -189,6 +190,7 @@ jobs:
         with:
           name: unsigned-installer
           path: dist-installer/Suviy-Setup.exe
+          retention-days: 1
 
       - name: Sign installer (SignPath)
         if: env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORG != ''
@@ -223,6 +225,7 @@ jobs:
           name: release-windows
           path: release/*
           if-no-files-found: error
+          retention-days: 1
 
   linux:
     name: Linux (AppImage, portable)
@@ -300,6 +303,7 @@ jobs:
           name: release-linux
           path: release/*
           if-no-files-found: error
+          retention-days: 1
 
   release:
     name: Публікація релізу

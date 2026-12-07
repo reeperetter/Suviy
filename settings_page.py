@@ -96,7 +96,7 @@ class SettingsPage(QtWidgets.QWidget):
         # --- Оновлення ---
         sec = self._section(lay, "Про програму та оновлення")
         sec.addWidget(QtWidgets.QLabel(f"Suviy, версія {__version__}"))
-        self.chk_updates = QtWidgets.QCheckBox("Перевіряти оновлення при запуску (раз на добу)")
+        self.chk_updates = QtWidgets.QCheckBox("Перевіряти оновлення при запуску")
         self.chk_updates.setToolTip(
             "Один запит до GitHub із назвою програми та версією. Нічого не ставиться "
             "без вашої згоди - лише зʼявляється повідомлення.")

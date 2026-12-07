@@ -1,4 +1,5 @@
 """Qt-обгортка оновлень: фонова перевірка, банер зі сповіщенням, установка."""
+import logging
 import os
 import tempfile
 import threading
@@ -10,6 +11,8 @@ from modules.common.progress_task import run_with_progress
 from modules.common.settings import app_settings
 from modules.updater import core
 from version import __version__
+
+logger = logging.getLogger(__name__)
 
 
 class _Bridge(QtCore.QObject):
@@ -47,6 +50,7 @@ class UpdateController(QtCore.QObject):
 
     def _on_result(self, rel, err, manual):
         if err:
+            logger.info("Перевірка оновлень (%s): %s", "ручна" if manual else "тиха", err)
             self.status.emit(err if manual else "")
             return
         core.mark_checked(app_settings())

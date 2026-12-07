@@ -92,7 +92,7 @@ def main():
     # для кнопки на панелі задач.
     window.setWindowIcon(app_icon)
     window.show_initial()
-    # Тиха перевірка оновлень (раз на добу, якщо не вимкнено в налаштуваннях):
+    # Тиха перевірка оновлень при запуску (не частіше за раз на годину; можна вимкнути в налаштуваннях):
     # лише сповіщення, без жодних дій без згоди користувача.
     QtCore.QTimer.singleShot(2500, window.updater.check)
     QtCore.QTimer.singleShot(800, lambda: offer_desktop_integration(window))

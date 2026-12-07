@@ -30,7 +30,7 @@ LINUX_APPIMAGE = "Suviy-x86_64.AppImage"
 LINUX_PORTABLE = "Suviy-linux-portable.zip"
 SUMS_NAME = "SHA256SUMS.txt"
 
-CHECK_INTERVAL_SEC = 20 * 3600          # перевіряти не частіше, ніж раз на ~добу
+CHECK_INTERVAL_SEC = 3600               # тиха перевірка при запуску - не частіше, ніж раз на годину
 KEY_ENABLED = "updates/check_on_start"
 KEY_LAST_CHECK = "updates/last_check"
 KEY_SKIPPED = "updates/skipped_version"

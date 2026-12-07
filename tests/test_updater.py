@@ -79,8 +79,9 @@ def test_should_check_respects_toggle_and_interval(qapp):
     s.remove(core.KEY_LAST_CHECK)
     assert core.should_check(s, now=1_000_000)            # за замовчуванням увімкнено
     core.mark_checked(s, now=1_000_000)
-    assert not core.should_check(s, now=1_000_000 + 3600)
+    assert not core.should_check(s, now=1_000_000 + 600)          # щойно перевіряли
     assert core.should_check(s, now=1_000_000 + core.CHECK_INTERVAL_SEC + 1)
+    assert core.CHECK_INTERVAL_SEC <= 3600                        # регресія: колись було 20 год
     s.setValue(core.KEY_ENABLED, False)
     assert not core.should_check(s, now=9_999_999_999)
     s.remove(core.KEY_ENABLED)

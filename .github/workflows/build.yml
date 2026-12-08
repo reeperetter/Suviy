@@ -98,6 +98,31 @@ jobs:
             --collect-all pptx --collect-all docx --collect-all pdf2docx --collect-all zeroconf `
             main.py
 
+      # Свіжий VC++ runtime кладемо у збірку: PyInstaller не пакує msvcp140.dll із
+      # System32, тож на ПК зі старим runtime (а оновити його без прав адміністратора
+      # не вийде) CTranslate2 аварійно завершується (access violation у std::mutex).
+      - name: Bundle VC++ runtime
+        shell: pwsh
+        run: |
+          $dirs = @()
+          $vs = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory -ErrorAction SilentlyContinue |
+                Sort-Object { [version](($_.FullName -split '\\MSVC\\')[1] -split '\\')[0] } -Descending
+          if ($vs) { $dirs += $vs[0].FullName }
+          $dirs += "$env:WINDIR\System32"
+          $names = "msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll","vcruntime140.dll","vcruntime140_1.dll","concrt140.dll"
+          foreach ($t in "dist\Suviy\_internal", "dist\Suviy\_internal\ctranslate2") {
+            if (-not (Test-Path $t)) { continue }
+            foreach ($n in $names) {
+              foreach ($d in $dirs) {
+                $f = Join-Path $d $n
+                if (Test-Path $f) { Copy-Item $f $t -Force; break }
+              }
+            }
+          }
+          $m = "dist\Suviy\_internal\msvcp140.dll"
+          if (-not (Test-Path $m)) { throw "msvcp140.dll не знайдено" }
+          Write-Host "msvcp140.dll:" (Get-Item $m).VersionInfo.FileVersion
+
       # Портативний Tesseract (eng/osd + ukr/rus) кладемо ПОРЯД з exe, у теку
       # tesseract: ocr.py шукає його першим, тож користувачу не потрібні ні
       # winget, ні права адміністратора.

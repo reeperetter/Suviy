@@ -65,6 +65,7 @@ def setup():
         threading.excepthook = _thread_hook
         logger.info("Запуск, Python %s, платформа %s", sys.version.split()[0], sys.platform)
         logger.info("Процесор: %s", cpu_text())
+        logger.info("VC++ runtime: %s", vc_runtime_text())
         return d
     except Exception:
         return None  # журнал не критичний - програма працює й без нього
@@ -97,6 +98,47 @@ def cpu_text():
     except Exception:
         pass
     return f"{name}, ядер {os.cpu_count()}, набори інструкцій: {', '.join(feats) or 'невідомо'}"
+
+
+def _file_version(path):
+    """Версія файлу Windows (напр. 14.44.35211.0) або None."""
+    import ctypes
+    from ctypes import wintypes
+    ver = ctypes.windll.version
+    size = ver.GetFileVersionInfoSizeW(path, None)
+    if not size:
+        return None
+    buf = ctypes.create_string_buffer(size)
+    if not ver.GetFileVersionInfoW(path, 0, size, buf):
+        return None
+    ptr, ln = ctypes.c_void_p(), wintypes.UINT()
+    if not ver.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(ln)) or ln.value < 52:
+        return None
+    ms, ls = ctypes.c_uint32.from_address(ptr.value + 8).value, ctypes.c_uint32.from_address(ptr.value + 12).value
+    return f"{ms >> 16}.{ms & 0xFFFF}.{ls >> 16}.{ls & 0xFFFF}"
+
+
+def vc_runtime_text():
+    """Версії msvcp140.dll (системна й з теки програми) - старий runtime валить CTranslate2."""
+    if sys.platform != "win32":
+        return "н/д"
+    try:
+        import ctypes
+        places = [("система", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "System32"))]
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            places.append(("програма", meipass))
+        out = []
+        for label, d in places:
+            v = _file_version(os.path.join(d, "msvcp140.dll"))
+            out.append(f"{label}: {v or 'немає'}")
+        buf = ctypes.create_unicode_buffer(520)
+        h = ctypes.windll.kernel32.GetModuleHandleW("msvcp140.dll")
+        if h and ctypes.windll.kernel32.GetModuleFileNameW(h, buf, 520):
+            out.append(f"завантажено: {buf.value}")
+        return "; ".join(out)
+    except Exception as e:
+        return f"помилка: {e}"
 
 
 def memory_status():

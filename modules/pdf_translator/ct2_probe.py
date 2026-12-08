@@ -44,6 +44,8 @@ def child_main(argv):
         out.write("stage: import ctranslate2\n")
         out.flush()
         import ctranslate2
+        from modules.common.crashlog import vc_runtime_text
+        out.write(f"stage: VC++ runtime: {vc_runtime_text()}\n")
         out.write(f"stage: ctranslate2 {getattr(ctranslate2, '__version__', '?')}, ISA {os.environ.get(ISA_ENV, 'auto')}\n"
                   "stage: створення Translator\n")
         out.flush()
@@ -148,7 +150,7 @@ def choose_config(model_dir, spec_id, default_threads, settings, free_mb=None, r
             continue
         code, report = runner(model_dir, compute_type, t, isa)
         logger.info("Пробне завантаження моделі: %s -> код %s (%s) %s",
-                    label, _hex(code), _describe_exit(code) or "-", report[-400:])
+                    label, _hex(code), _describe_exit(code) or "-", report[-900:])
         if code == 0 and report.endswith("OK"):
             settings.setValue(CACHE_KEY, f"{cid}|{compute_type}|{t}|{isa}")
             apply_isa(isa)

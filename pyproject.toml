@@ -1,6 +1,6 @@
 [project]
 name = "suviy"
-version = "1.0.7"
+version = "1.0.8"
 description = "OCR + офлайн-переклад PDF (Tesseract, NLLB-200, PyQt5)"
 readme = "README.md"
 requires-python = ">=3.12"

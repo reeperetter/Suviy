@@ -12,6 +12,7 @@ eSCL - відкритий протокол Mopria/AirPrint: сканер сам 
 
 Усе мережеве - у стандартному urllib; для пошуку потрібен пакет zeroconf.
 """
+import http.client
 import socket
 import ssl
 import threading
@@ -336,6 +337,10 @@ def _port_open(ip, port, timeout):
         return False
 
 
+# Хости, що не віддали eSCL (для звіту): ip -> [відкриті порти].
+_MISSES = {}
+
+
 def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
     """Перевіряє, чи відповідає ip за eSCL на типових портах -> Scanner | None."""
     # Порти перевіряємо паралельно: закритий порт не гальмує пошук (6 портів - не 6x0.6 с).
@@ -354,9 +359,13 @@ def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
                     return Scanner(caps.make_model or ip, base)
             except ScanError:
                 continue
+            except (http.client.HTTPException, OSError, ValueError) as e:
+                logger.debug("eSCL probe %s: %s", base, e)     # звичайно: не той протокол/порт
+                continue
             except Exception:
                 logger.exception("eSCL probe %s", base)
                 continue
+    _MISSES[ip] = [p for p, o in zip(ports, opened) if o]
     return None
 
 
@@ -475,6 +484,7 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
     found, hint_hosts, lock = {}, set(), threading.Lock()
     notes, errors = [], []
     _MDNS_STATS["announced"], _MDNS_STATS["failed"] = 0, []
+    _MISSES.clear()
 
     mdns_thread = None
     try:
@@ -510,6 +520,14 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
                      and h not in {urllib.parse.urlparse(s.base_url).hostname for s in probed}]
         if extra:
             probed += probe_hosts(extra, cancel_event)
+
+    # Пристрої, оголошені як принтери (IPP), але без відповіді eSCL: показуємо у звіті.
+    have = {urllib.parse.urlparse(s.base_url).hostname for s in list(found.values()) + probed}
+    for ip in sorted(h for h in hint_hosts if h in _MISSES and h not in have)[:5]:
+        ports = _MISSES[ip]
+        notes.append(f"{ip}: оголошено як принтер, але eSCL не відповідає ("
+                     + (f"відкриті порти: {', '.join(map(str, ports))}" if ports
+                        else "жоден із портів eSCL не відкритий") + ")")
 
     # Об'єднуємо: mDNS-записи мають перевагу (точні назва/порт/шлях).
     by_host = {}

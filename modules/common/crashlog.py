@@ -64,9 +64,39 @@ def setup():
         sys.excepthook = _excepthook
         threading.excepthook = _thread_hook
         logger.info("Запуск, Python %s, платформа %s", sys.version.split()[0], sys.platform)
+        logger.info("Процесор: %s", cpu_text())
         return d
     except Exception:
         return None  # журнал не критичний - програма працює й без нього
+
+
+def cpu_text():
+    """Назва процесора й підтримка AVX/AVX2/AVX512 - для діагностики аварій нативних бібліотек."""
+    name, feats = "?", []
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+                name = str(winreg.QueryValueEx(k, "ProcessorNameString")[0]).strip()
+            present = ctypes.windll.kernel32.IsProcessorFeaturePresent
+            for label, num in (("SSE4.2", 38), ("AVX", 39), ("AVX2", 40), ("AVX512F", 41)):
+                if present(num):
+                    feats.append(label)
+        else:
+            with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            for line in text.splitlines():
+                if line.lower().startswith("model name"):
+                    name = line.split(":", 1)[1].strip()
+                    break
+            flags = next((ln for ln in text.splitlines() if ln.startswith("flags")), "").split()
+            feats = [lab for lab, fl in (("SSE4.2", "sse4_2"), ("AVX", "avx"), ("AVX2", "avx2"),
+                                         ("AVX512F", "avx512f")) if fl in flags]
+    except Exception:
+        pass
+    return f"{name}, ядер {os.cpu_count()}, набори інструкцій: {', '.join(feats) or 'невідомо'}"
 
 
 def memory_status():

@@ -413,14 +413,15 @@ def ascii_safe_dir(path):
 class NllbTranslator:
     """Обгортка CTranslate2 + SentencePiece. Створювати через get_translator()."""
 
-    def __init__(self, model_path, threads=None):
+    def __init__(self, model_path, threads=None, compute_type="int8"):
         import ctranslate2
 
         self.sp = load_spm(model_path)
         threads = threads or min(os.cpu_count() or 2, 8)
-        logger.info("Завантаження моделі %s, потоків: %s (%s)", model_path, threads, memory_text())
+        logger.info("Завантаження моделі %s, %s, потоків: %s (%s)",
+                    model_path, compute_type, threads, memory_text())
         self.tr = ctranslate2.Translator(
-            ascii_safe_dir(model_path), device="cpu", compute_type="int8",
+            ascii_safe_dir(model_path), device="cpu", compute_type=compute_type,
             inter_threads=1, intra_threads=threads)
         self._lock = threading.Lock()
         logger.info("Модель завантажено (%s)", memory_text())
@@ -479,6 +480,21 @@ class NllbTranslator:
         return result
 
 
+def _safe_config(path, spec_id, mem):
+    """Налаштування CTranslate2, перевірені в окремому процесі (див. ct2_probe).
+
+    Перша перевірка триває кілька секунд (модель читається з диска), результат
+    запам'ятовується. У тестах і за змінної SUVIY_NO_PROBE=1 перевірку пропускаємо.
+    """
+    if os.environ.get("SUVIY_NO_PROBE") or not os.path.isfile(os.path.join(path, "model.bin")):
+        return "int8", None
+    from modules.common.settings import app_settings
+
+    from . import ct2_probe
+    return ct2_probe.choose_config(path, spec_id, min(os.cpu_count() or 2, 8),
+                                   app_settings(), free_mb=mem[1] if mem else None)
+
+
 _translator = None
 _translator_id = None  # None - невідомо (підставлений вручну, напр. у тестах)
 _translator_lock = threading.Lock()
@@ -507,7 +523,8 @@ def get_translator():
                 "завантажити її, або виберіть іншу модель у Налаштуваннях. "
                 f"Можна також скопіювати модель у {download_target_hint(spec.id)}")
         _translator = None  # звільнити стару перед завантаженням нової
-        _translator = NllbTranslator(path)
+        compute_type, threads = _safe_config(path, spec.id, mem)
+        _translator = NllbTranslator(path, threads=threads, compute_type=compute_type)
         _translator_id = spec.id
         return _translator
 

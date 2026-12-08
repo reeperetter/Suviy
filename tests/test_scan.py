@@ -291,3 +291,26 @@ def test_report_mentions_unresolved_mdns(monkeypatch):
     monkeypatch.setattr(escl, "_own_ips", lambda: [])
     res = escl.discover(timeout=0.1, deep=False)
     assert "оголошень 2" in res.report and "без відповіді: Kyocera ECOSYS M2040dn" in res.report
+
+
+def test_report_lists_printers_without_escl(monkeypatch):
+    """МФП оголошено як принтер, але eSCL не віддає - звіт має це показати."""
+    def fake_mdns(timeout, cancel, found, hints, lock):
+        hints.add("192.168.1.77")
+    monkeypatch.setattr(escl, "_discover_mdns", fake_mdns)
+    monkeypatch.setattr(escl, "_own_ips", lambda: [])
+    monkeypatch.setattr(escl, "_port_open", lambda ip, p, t: p == 631)
+    res = escl.discover(timeout=0.1, deep=False)
+    assert "192.168.1.77: оголошено як принтер, але eSCL не відповідає" in res.report
+
+
+def test_probe_ignores_wrong_protocol_quietly(monkeypatch, caplog):
+    import http.client
+    monkeypatch.setattr(escl, "_port_open", lambda ip, p, t: p == 443)
+
+    def boom(*a, **k):
+        raise http.client.BadStatusLine("")
+    monkeypatch.setattr(escl, "_http", boom)
+    with caplog.at_level("ERROR"):
+        assert escl.probe_host("10.0.0.9") is None
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]

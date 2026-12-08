@@ -6,6 +6,11 @@ import sys
 # на Windows можуть аварійно завершити програму ("OMP: Error #15").
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
+# Пробний запуск CTranslate2 в окремому процесі (захист від аварій моделі): без Qt і журналу.
+if len(sys.argv) > 1 and sys.argv[1] == "--ct2-probe":
+    from modules.pdf_translator.ct2_probe import child_main
+    sys.exit(child_main(sys.argv[2:]))
+
 # Дані зі старої назви (PDF Manager) переносимо ДО створення нових тек і журналу.
 from modules.common import migrate
 migrate.migrate_all()

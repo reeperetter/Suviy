@@ -314,3 +314,12 @@ def test_probe_ignores_wrong_protocol_quietly(monkeypatch, caplog):
     with caplog.at_level("ERROR"):
         assert escl.probe_host("10.0.0.9") is None
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+def test_report_mentions_denied_escl(monkeypatch):
+    monkeypatch.setattr(escl, "_discover_mdns", lambda *a: None)
+    monkeypatch.setattr(escl, "_own_ips", lambda: [])
+    monkeypatch.setattr(escl, "_port_open", lambda ip, p, t: p == 80)
+    monkeypatch.setattr(escl, "_http", lambda *a, **k: (401, b"", {}))
+    res = escl.discover(timeout=0.1, deep=False, extra_targets=["10.0.0.5"])
+    assert "вимагає пароль" in res.report and "10.0.0.5 (401)" in res.report

@@ -339,6 +339,8 @@ def _port_open(ip, port, timeout):
 
 # Хости, що не віддали eSCL (для звіту): ip -> [відкриті порти].
 _MISSES = {}
+# Хости, де /eSCL відповів 401/403 (потрібен пароль або доступ заборонено): ip -> код.
+_DENIED = {}
 
 
 def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
@@ -357,6 +359,8 @@ def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
                 if status == 200 and b"ScannerCapabilities" in body:
                     caps = parse_capabilities(body)
                     return Scanner(caps.make_model or ip, base)
+                if status in (401, 403):
+                    _DENIED[ip] = status
             except ScanError:
                 continue
             except (http.client.HTTPException, OSError, ValueError) as e:
@@ -485,6 +489,7 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
     notes, errors = [], []
     _MDNS_STATS["announced"], _MDNS_STATS["failed"] = 0, []
     _MISSES.clear()
+    _DENIED.clear()
 
     mdns_thread = None
     try:
@@ -520,6 +525,13 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
                      and h not in {urllib.parse.urlparse(s.base_url).hostname for s in probed}]
         if extra:
             probed += probe_hosts(extra, cancel_event)
+
+    denied = sorted(f"{ip} ({code})" for ip, code in _DENIED.items())
+    if denied:
+        notes.append("eSCL вимагає пароль або заборонено: " + ", ".join(denied[:5]))
+    if _MISSES:
+        logger.info("Хости з відкритими портами без eSCL: %s", "; ".join(
+            f"{ip}:{','.join(map(str, ports))}" for ip, ports in sorted(_MISSES.items()) if ports)[:1500])
 
     # Пристрої, оголошені як принтери (IPP), але без відповіді eSCL: показуємо у звіті.
     have = {urllib.parse.urlparse(s.base_url).hostname for s in list(found.values()) + probed}

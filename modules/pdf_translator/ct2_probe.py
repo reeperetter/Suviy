@@ -26,8 +26,10 @@ logger = logging.getLogger("suviy")
 
 CACHE_KEY = "translate/ct2_config"
 PROBE_FLAG = "--ct2-probe"
-# (compute_type, потоків; None = типова кількість)
-LADDER = [("int8", None), ("int8", 1), ("int8_float32", 1), ("float32", 1)]
+# (compute_type, потоків; None = типова кількість, ISA; "GENERIC" = без оптимізованих ядер)
+LADDER = [("int8", None, ""), ("int8", 1, ""), ("int8_float32", 1, ""), ("float32", 1, ""),
+          ("int8", 1, "GENERIC"), ("float32", 1, "GENERIC")]
+ISA_ENV = "CT2_FORCE_CPU_ISA"
 PROBE_TIMEOUT = 240           # повільні диски: читання моделі може тривати хвилину-дві
 FLOAT32_MIN_FREE_MB = 3500
 
@@ -39,7 +41,12 @@ def child_main(argv):
     out = open(out_path, "w", encoding="utf-8")
     faulthandler.enable(file=out, all_threads=True)      # при аварії трасування лишається у файлі
     try:
+        out.write("stage: import ctranslate2\n")
+        out.flush()
         import ctranslate2
+        out.write(f"stage: ctranslate2 {getattr(ctranslate2, '__version__', '?')}, ISA {os.environ.get(ISA_ENV, 'auto')}\n"
+                  "stage: створення Translator\n")
+        out.flush()
 
         from modules.pdf_translator.nllb import ascii_safe_dir
         tr = ctranslate2.Translator(
@@ -77,7 +84,13 @@ def _child_command(model_dir, compute_type, threads, out_path):
     return [sys.executable, main_py] + args
 
 
-def run_child(model_dir, compute_type, threads, timeout=PROBE_TIMEOUT):
+def apply_isa(isa):
+    """Застосовує вибраний ISA до цього процесу (до створення Translator)."""
+    if isa:
+        os.environ[ISA_ENV] = isa
+
+
+def run_child(model_dir, compute_type, threads, isa="", timeout=PROBE_TIMEOUT):
     """Один пробний запуск -> (код завершення, текст звіту дочірнього процесу)."""
     fd, out_path = tempfile.mkstemp(prefix="suviy-ct2-", suffix=".txt")
     os.close(fd)
@@ -86,7 +99,8 @@ def run_child(model_dir, compute_type, threads, timeout=PROBE_TIMEOUT):
         proc = subprocess.run(
             _child_command(model_dir, compute_type, threads, out_path),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=timeout, creationflags=flags)
+            timeout=timeout, creationflags=flags,
+            env={**os.environ, **({ISA_ENV: isa} if isa else {})})
         code = proc.returncode
     except subprocess.TimeoutExpired:
         code = -1
@@ -121,24 +135,29 @@ def choose_config(model_dir, spec_id, default_threads, settings, free_mb=None, r
     """-> (compute_type, threads). Піднімає RuntimeError, якщо жоден варіант не працює."""
     cid = _cache_id(model_dir, spec_id)
     cached = str(settings.value(CACHE_KEY, "") or "").split("|")
-    if len(cached) == 5 and "|".join(cached[:3]) == cid:
+    if len(cached) == 6 and "|".join(cached[:3]) == cid:
+        apply_isa(cached[5])
         return cached[3], int(cached[4])
 
     attempts = []
-    for compute_type, threads in LADDER:
+    for compute_type, threads, isa in LADDER:
         t = threads or default_threads
+        label = f"{compute_type}/{t}" + (f"/{isa}" if isa else "")
         if compute_type == "float32" and free_mb is not None and free_mb < FLOAT32_MIN_FREE_MB:
-            attempts.append(f"{compute_type}/{t}: пропущено (мало вільної пам'яті)")
+            attempts.append(f"{label}: пропущено (мало вільної пам'яті)")
             continue
-        code, report = runner(model_dir, compute_type, t)
-        logger.info("Пробне завантаження моделі: %s, потоків %s -> код %s (%s) %s",
-                    compute_type, t, _hex(code), _describe_exit(code) or "-", report[-400:])
+        code, report = runner(model_dir, compute_type, t, isa)
+        logger.info("Пробне завантаження моделі: %s -> код %s (%s) %s",
+                    label, _hex(code), _describe_exit(code) or "-", report[-400:])
         if code == 0 and report.endswith("OK"):
-            settings.setValue(CACHE_KEY, f"{cid}|{compute_type}|{t}")
+            settings.setValue(CACHE_KEY, f"{cid}|{compute_type}|{t}|{isa}")
+            apply_isa(isa)
             return compute_type, t
-        reason = _describe_exit(code) or (report.splitlines()[0] if report else f"код {_hex(code)}")
-        attempts.append(f"{compute_type}/{t}: {reason}")
+        reason = _describe_exit(code) or (report.splitlines()[-1] if report else f"код {_hex(code)}")
+        attempts.append(f"{label}: {reason}")
     raise RuntimeError(
         "Модель перекладу не вдалося завантажити жодним способом: " + "; ".join(attempts)
-        + ". Найімовірніше, файли моделі пошкоджені (видаліть модель у Налаштуваннях і "
-        "завантажте заново) або процесор не підтримується. Деталі - у теці журналів.")
+        + ". Бібліотека перекладу (CTranslate2) аварійно завершується на цьому "
+        "комп'ютері. Спробуйте: встановити «Microsoft Visual C++ Redistributable 2015-2022 x64» "
+        "(на ПК без прав адміністратора - попросіть адміністратора), перезавантажити модель у "
+        "Налаштуваннях і надіслати розробнику файли з теки журналів.")

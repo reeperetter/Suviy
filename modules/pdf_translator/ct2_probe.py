@@ -8,7 +8,7 @@
 Тому перед першим завантаженням ми пробуємо створити Translator у дочірньому
 процесі з набором налаштувань - від звичайних до найобережніших:
 
-    int8 / усі потоки  ->  int8 / 1 потік  ->  int8_float32 / 1  ->  float32 / 1
+    int8 / усі потоки  ->  int8 / 1 потік  ->  int8 / 1 без оптимізованих ядер  ->  float32 / 1
 
 Перший варіант, що не впав, запам'ятовується (для цієї моделі та версії
 CTranslate2) і використовується в основному процесі. Якщо впали всі, користувач
@@ -27,8 +27,7 @@ logger = logging.getLogger("suviy")
 CACHE_KEY = "translate/ct2_config"
 PROBE_FLAG = "--ct2-probe"
 # (compute_type, потоків; None = типова кількість, ISA; "GENERIC" = без оптимізованих ядер)
-LADDER = [("int8", None, ""), ("int8", 1, ""), ("int8_float32", 1, ""), ("float32", 1, ""),
-          ("int8", 1, "GENERIC"), ("float32", 1, "GENERIC")]
+LADDER = [("int8", None, ""), ("int8", 1, ""), ("int8", 1, "GENERIC"), ("float32", 1, "")]
 ISA_ENV = "CT2_FORCE_CPU_ISA"
 PROBE_TIMEOUT = 240           # повільні диски: читання моделі може тривати хвилину-дві
 FLOAT32_MIN_FREE_MB = 3500

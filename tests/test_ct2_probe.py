@@ -30,13 +30,13 @@ def test_first_working_config_is_used_and_cached(tmp_path):
 def test_crash_falls_through_to_safer_config(tmp_path):
     s, calls = FakeSettings(), []
     r = _runner([(0xC0000005, ""), (0xC0000005, ""), (0, "OK")], calls)
-    assert ct2_probe.choose_config(str(tmp_path), "m", 4, s, runner=r) == ("int8_float32", 1)
-    assert calls == [("int8", 4, ""), ("int8", 1, ""), ("int8_float32", 1, "")]
+    assert ct2_probe.choose_config(str(tmp_path), "m", 4, s, runner=r) == ("int8", 1)
+    assert calls == [("int8", 4, ""), ("int8", 1, ""), ("int8", 1, "GENERIC")]
 
 
 def test_all_failed_gives_clear_message(tmp_path):
     s = FakeSettings()
-    r = _runner([(0xC0000005, ""), (0xC000001D, ""), (2, "ERROR RuntimeError: bad"), (0xC0000005, ""), (0xC0000005, ""), (0xC0000005, "")], [])
+    r = _runner([(0xC0000005, ""), (0xC000001D, ""), (2, "ERROR RuntimeError: bad"), (0xC0000005, "")], [])
     with pytest.raises(RuntimeError) as e:
         ct2_probe.choose_config(str(tmp_path), "m", 4, s, free_mb=8000, runner=r)
     msg = str(e.value)
@@ -46,7 +46,7 @@ def test_all_failed_gives_clear_message(tmp_path):
 
 def test_float32_skipped_when_low_memory(tmp_path):
     s, calls = FakeSettings(), []
-    r = _runner([(1, ""), (1, ""), (1, ""), (1, "")], calls)
+    r = _runner([(1, ""), (1, ""), (1, "")], calls)
     with pytest.raises(RuntimeError) as e:
         ct2_probe.choose_config(str(tmp_path), "m", 4, s, free_mb=1000, runner=r)
     assert not [c for c in calls if c[0] == "float32"] and "мало вільної пам'яті" in str(e.value)
@@ -77,7 +77,7 @@ def test_describe_exit_codes():
 def test_generic_isa_is_last_resort_and_applied(tmp_path, monkeypatch):
     monkeypatch.delenv("CT2_FORCE_CPU_ISA", raising=False)
     s, calls = FakeSettings(), []
-    r = _runner([(0xC0000005, "")] * 4 + [(0, "OK")], calls)
+    r = _runner([(0xC0000005, "")] * 2 + [(0, "OK")], calls)
     assert ct2_probe.choose_config(str(tmp_path), "m", 4, s, runner=r) == ("int8", 1)
     assert calls[-1] == ("int8", 1, "GENERIC")
     import os

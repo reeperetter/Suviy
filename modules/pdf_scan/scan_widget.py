@@ -13,7 +13,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.crashlog import logger
 from modules.common.settings import app_settings
-from modules.pdf_scan import assemble, escl
+from modules.pdf_scan import assemble, escl, wia
 
 
 class _Bridge(QtCore.QObject):
@@ -60,8 +60,8 @@ class ScanWidget(QtWidgets.QWidget):
         title.setObjectName("HomeTitle")
         left.addWidget(title)
         hint = QtWidgets.QLabel(
-            "Для мережевих МФП і сканерів із підтримкою AirScan (eSCL). "
-            "Драйвери не потрібні; пристрій має бути в тій самій мережі.")
+            "USB-сканери й МФП (Windows, потрібен встановлений драйвер) та мережеві пристрої "
+            "з підтримкою AirScan (eSCL) - вони мають бути в тій самій мережі.")
         hint.setObjectName("MutedLabel")
         hint.setWordWrap(True)
         hint.setMaximumWidth(360)
@@ -209,7 +209,8 @@ class ScanWidget(QtWidgets.QWidget):
                 return
         self.scanners.append(scanner)
         self.scanner_combo.blockSignals(True)
-        self.scanner_combo.addItem(f"{scanner.name}  ({scanner.base_url.split('//', 1)[-1].split('/')[0]})")
+        where = getattr(scanner, "display", None) or scanner.base_url.split("//", 1)[-1].split("/")[0]
+        self.scanner_combo.addItem(f"{scanner.name}  ({where})")
         self.scanner_combo.blockSignals(False)
         if select or self.scanner_combo.count() == 1:
             self.scanner_combo.setCurrentIndex(len(self.scanners) - 1)
@@ -221,9 +222,10 @@ class ScanWidget(QtWidgets.QWidget):
 
         def work():
             try:
+                usb = wia.discover()                      # USB-сканери Windows - першими
                 found = escl.discover(timeout=6.0, progress=self._bridge.progress.emit)
                 self._report = found.report
-                self._bridge.scanners.emit(list(found), "")
+                self._bridge.scanners.emit(usb + list(found), "")
             except Exception as e:
                 logger.exception("Пошук сканерів")
                 self._bridge.scanners.emit([], str(e))

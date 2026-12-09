@@ -588,6 +588,8 @@ def scan(scanner, settings, source_caps, cancel_event=None, on_page=None,
     """Виконує завдання сканування. Для скла - одна сторінка, для АДП - усі
     аркуші. on_page(bytes, mime, n) викликається після кожної сторінки.
     -> [(bytes, mime), ...]"""
+    if hasattr(scanner, "scan_pages"):               # USB/WIA-сканер (modules/pdf_scan/wia.py)
+        return scanner.scan_pages(settings, source_caps, cancel_event, on_page)
     xml = build_settings_xml(settings, source_caps).encode("utf-8")
     logger.info("eSCL: POST %s/ScanJobs %s", scanner.base_url, settings)
     status, body, headers = _http(

@@ -96,6 +96,7 @@ jobs:
             --add-data "modules/pdf_translator/installers;modules/pdf_translator/installers" `
             --collect-all ctranslate2 --collect-all sentencepiece --collect-data certifi `
             --collect-all pptx --collect-all docx --collect-all pdf2docx --collect-all zeroconf `
+            --hidden-import win32com.client --hidden-import pythoncom --hidden-import pywintypes `
             main.py
 
       # Свіжий VC++ runtime кладемо у збірку: PyInstaller не пакує msvcp140.dll із

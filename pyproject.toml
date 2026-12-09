@@ -20,6 +20,7 @@ dependencies = [
     "python-docx>=1.1.0",
     "python-pptx>=1.0",
     "zeroconf>=0.154.0",
+    "pywin32>=306; sys_platform == 'win32'",     # WIA: сканування USB-сканерів у Windows
 ]
 # opencv-python-headless/numpy (потрібні для "Виправляти викривлення
 # сторінки") раніше були опційним extras "dewarp", щоб готова збірка

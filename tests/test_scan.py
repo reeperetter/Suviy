@@ -323,3 +323,16 @@ def test_report_mentions_denied_escl(monkeypatch):
     monkeypatch.setattr(escl, "_http", lambda *a, **k: (401, b"", {}))
     res = escl.discover(timeout=0.1, deep=False, extra_targets=["10.0.0.5"])
     assert "вимагає пароль" in res.report and "10.0.0.5 (401)" in res.report
+
+
+def test_host_without_escl_is_described_in_log(monkeypatch, caplog):
+    monkeypatch.setattr(escl, "_port_open", lambda ip, p, t: p == 80)
+
+    def fake_http(method, url, **k):
+        if url.endswith("/ScannerCapabilities"):
+            return 404, b"", {}
+        return 200, b"<html><title>Ricoh Web Image Monitor</title>", {"Server": "Web-Server/3.0"}
+    monkeypatch.setattr(escl, "_http", fake_http)
+    assert escl.probe_host("10.0.0.7") is None
+    info = escl._MISS_INFO["10.0.0.7"]
+    assert "http:80 /eSCL→404" in info and "Web-Server/3.0" in info and "Ricoh Web Image Monitor" in info

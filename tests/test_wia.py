@@ -39,13 +39,14 @@ class Image:
 
 
 class Item:
-    def __init__(self, pages=None, ext="jpg", fail=None):
+    def __init__(self, pages=None, ext="jpg", fail=None, name="Flatbed"):
         self.Properties = Props(**{
             "Current Intent": Prop(1), "Data Type": Prop(3),
             "Horizontal Resolution": Prop(300, 2, [150, 300, 600]),
             "Vertical Resolution": Prop(300),
             "Horizontal Extent": Prop(0, 1, hi=2550), "Vertical Extent": Prop(0, 1, hi=3507),
             "Horizontal Start Position": Prop(0), "Vertical Start Position": Prop(0)})
+        self.Properties.d["Item Name"] = Prop(name)
         self.pages = list(pages) if pages is not None else [b"\xff\xd8jpeg"]
         self.ext, self.fail, self.formats = ext, fail, []
 
@@ -58,16 +59,22 @@ class Item:
         return Image(self.pages.pop(0), self.ext)
 
 
+class ItemsColl:
+    def __init__(self, items):
+        self.items = items
+        self.Count = len(items)
+
+    def __call__(self, i):
+        return self.items[i - 1]
+
+
 class Device:
-    def __init__(self, item, mask=2):
+    def __init__(self, item, mask=2, extra=()):
         self.Properties = Props(**{
             "Document Handling Capabilities": Prop(mask), "Document Handling Status": Prop(1),
             "Document Handling Select": Prop(2), "Pages": Prop(1),
             "Horizontal Bed Size": Prop(8500), "Vertical Bed Size": Prop(11690)})
-        self._item = item
-
-    def Items(self, i):                                      # noqa: N802
-        return self._item
+        self.Items = ItemsColl([item, *extra])               # noqa: N815
 
 
 class Info:
@@ -205,3 +212,23 @@ def test_bmp_is_converted_to_png(com):
     caps = sc.capabilities().sources[escl.SOURCE_PLATEN]
     data, mime = escl.scan(sc, escl.ScanSettings(), caps)[0]
     assert mime == "image/png" and data.startswith(b"\x89PNG")
+
+
+def test_feeder_uses_separate_feeder_item(com):
+    flat, feeder = Item(pages=[b"\xff\xd8flat"], name="Flatbed"), Item(pages=[b"\xff\xd8f1", b"\xff\xd8f2"], name="Feeder")
+    com["infos"] = [Info("{ID}", "МФП", Device(flat, 0, extra=[feeder]))]
+    sc = wia.WiaScanner("МФП", "{ID}")
+    caps = sc.capabilities()
+    assert set(caps.sources) == {escl.SOURCE_PLATEN, escl.SOURCE_FEEDER}     # з імен елементів, без маски
+    pages = escl.scan(sc, escl.ScanSettings(source=escl.SOURCE_FEEDER), caps.sources[escl.SOURCE_FEEDER])
+    assert len(pages) == 2 and flat.formats == []                            # скло не чіпали
+    pages = escl.scan(sc, escl.ScanSettings(source=escl.SOURCE_PLATEN), caps.sources[escl.SOURCE_PLATEN])
+    assert len(pages) == 1 and feeder.formats and len(flat.formats) == 1
+
+
+def test_feeder_is_scanned_even_if_status_not_ready(com):
+    """Драйвер може не виставляти «папір готовий» - все одно просимо сторінку у сканера."""
+    sc, item, dev = _scanner(com, Item(pages=[b"\xff\xd81"]), mask=1)
+    dev.Properties.d["Document Handling Status"] = Prop(0)
+    caps = sc.capabilities().sources[escl.SOURCE_FEEDER]
+    assert len(escl.scan(sc, escl.ScanSettings(source=escl.SOURCE_FEEDER), caps)) == 1

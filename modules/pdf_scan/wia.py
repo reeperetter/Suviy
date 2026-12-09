@@ -36,7 +36,6 @@ FMT_BMP = "{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}"
 DEVICE_TYPE_SCANNER = 1
 # Document Handling Capabilities / Select
 HANDLING_FEEDER, HANDLING_FLATBED, HANDLING_DUPLEX = 1, 2, 4
-FEED_READY = 1
 # Current Intent / Data Type
 INTENT = {"RGB24": 1, "Grayscale8": 2, "BlackAndWhite1": 4}
 DATA_TYPE = {"RGB24": 3, "Grayscale8": 2, "BlackAndWhite1": 0}
@@ -163,25 +162,60 @@ class WiaScanner:
         with _com():
             try:
                 dev = self._connect()
-                item = dev.Items(1)
+                return _build_capabilities(self.name, dev)
             except escl.ScanError:
                 raise
             except Exception as e:
                 raise escl.ScanError(_explain(e)) from e
-            return _build_capabilities(self.name, dev, item)
 
     # -- сканування --
     def scan_pages(self, settings, source_caps, cancel_event=None, on_page=None):
         with _com():
             try:
                 dev = self._connect()
-                item = dev.Items(1)
+                item = pick_item(dev, settings.source)
                 return _scan(dev, item, settings, source_caps, cancel_event, on_page)
             except escl.ScanError:
                 raise
             except Exception as e:
                 logger.exception("WIA сканування")
                 raise escl.ScanError(_explain(e)) from e
+
+
+FEEDER_WORDS = ("feeder", "adf", "document feeder")
+PLATEN_WORDS = ("flatbed", "platen", "glass")
+
+
+def _items(dev):
+    """Елементи пристрою (скло/автоподавач) у порядку драйвера."""
+    coll = dev.Items
+    return [coll(i) for i in range(1, int(coll.Count) + 1)]
+
+
+def _is(item, words):
+    name = str(_value(item.Properties, "Item Name", "") or "").lower()
+    return any(w in name for w in words)
+
+
+def pick_item(dev, source):
+    """Елемент WIA для джерела. Драйвери WIA 2.0 часто віддають скло й автоподавач
+    окремими елементами (Flatbed / Feeder), старіші - один елемент і перемикач
+    «Document Handling Select»."""
+    items = _items(dev)
+    if not items:
+        raise escl.ScanError("Драйвер сканера не повідомив жодного елемента для сканування.")
+    if source == escl.SOURCE_PLATEN:
+        for it in items:
+            if _is(it, PLATEN_WORDS):
+                return it
+        for it in items:
+            if not _is(it, FEEDER_WORDS):
+                return it
+    else:
+        for it in items:
+            if _is(it, FEEDER_WORDS):
+                return it
+    return items[0]
 
 
 def _resolutions(item):
@@ -214,15 +248,24 @@ def _bed_size(dev):
         return 2550, 3507
 
 
-def _build_capabilities(name, dev, item):
+def _build_capabilities(name, dev):
     caps = escl.Capabilities(make_model=name)
+    items = _items(dev)
     mask = _value(dev.Properties, "Document Handling Capabilities")
     try:
         mask = int(mask)
     except (TypeError, ValueError):
-        mask = HANDLING_FLATBED
+        mask = 0
+    # Окремі елементи Feeder/Flatbed теж означають наявність джерела.
+    if any(_is(it, FEEDER_WORDS) for it in items):
+        mask |= HANDLING_FEEDER
+    if any(_is(it, PLATEN_WORDS) for it in items):
+        mask |= HANDLING_FLATBED
     if not mask & (HANDLING_FLATBED | HANDLING_FEEDER):
         mask |= HANDLING_FLATBED
+    logger.info("WIA: %s, елементи %s, можливості 0x%X",
+                name, [str(_value(it.Properties, "Item Name", "?")) for it in items], mask)
+    item = pick_item(dev, escl.SOURCE_PLATEN)
     width, height = _bed_size(dev)
     resolutions = _resolutions(item)
 
@@ -299,20 +342,14 @@ def _scan(dev, item, settings, source_caps, cancel_event, on_page):
     logger.info("WIA: сканування %s", settings)
     _apply_settings(dev, item, settings, source_caps)
     flatbed = settings.source == escl.SOURCE_PLATEN
+    logger.info("WIA: елемент «%s», стан подавача %s", _value(item.Properties, "Item Name", "?"),
+                _value(dev.Properties, "Document Handling Status", "н/д"))
     pages = []
     tmpdir = tempfile.mkdtemp(prefix="suviy-wia-")
     try:
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 break
-            if not flatbed:
-                status = _value(dev.Properties, "Document Handling Status")
-                try:
-                    ready = bool(int(status) & FEED_READY)
-                except (TypeError, ValueError):
-                    ready = True
-                if not ready:
-                    break
             try:
                 data, mime = _transfer(item, settings.color_mode, tmpdir, len(pages) + 1)
             except Exception as e:

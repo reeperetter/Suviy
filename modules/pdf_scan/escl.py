@@ -339,6 +339,8 @@ def _port_open(ip, port, timeout):
 
 # Хости, що не віддали eSCL (для звіту): ip -> [відкриті порти].
 _MISSES = {}
+# Що відповів хост без eSCL (код, Server, заголовок сторінки) - щоб розпізнати модель за журналом.
+_MISS_INFO = {}
 # Хости, де /eSCL відповів 401/403 (потрібен пароль або доступ заборонено): ip -> код.
 _DENIED = {}
 
@@ -349,6 +351,7 @@ def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=len(ports)) as pool:
         opened = list(pool.map(lambda p: _port_open(ip, p, connect_timeout), ports))
+    tried = []
     for port, is_open in zip(ports, opened):
         if not is_open:
             continue
@@ -359,6 +362,7 @@ def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
                 if status == 200 and b"ScannerCapabilities" in body:
                     caps = parse_capabilities(body)
                     return Scanner(caps.make_model or ip, base)
+                tried.append((scheme, port, status))
                 if status in (401, 403):
                     _DENIED[ip] = status
             except ScanError:
@@ -370,7 +374,26 @@ def probe_host(ip, ports=PROBE_PORTS, connect_timeout=0.6, http_timeout=4.0):
                 logger.exception("eSCL probe %s", base)
                 continue
     _MISSES[ip] = [p for p, o in zip(ports, opened) if o]
+    if tried:
+        _MISS_INFO[ip] = _describe_host(ip, tried, http_timeout)
     return None
+
+
+def _describe_host(ip, tried, timeout):
+    """'https:443 /eSCL→404; Server=…; «Назва сторінки»' для журналу."""
+    import re
+    parts = [f"{s}:{p} /eSCL→{st}" for s, p, st in tried[:3]]
+    scheme, port, _ = tried[0]
+    try:
+        status, body, headers = _http("GET", f"{scheme}://{ip}:{port}/", timeout=min(timeout, 3))
+        server = headers.get("Server") if headers else None
+        m = re.search(rb"<title[^>]*>(.*?)</title>", body[:20000], re.I | re.S)
+        title = m.group(1).decode("utf-8", "replace").strip()[:60] if m else ""
+        parts.append(f"/→{status}" + (f", Server={server}" if server else "")
+                     + (f", «{title}»" if title else ""))
+    except Exception as e:
+        logger.debug("describe %s: %s", ip, e)
+    return "; ".join(parts)
 
 
 def probe_hosts(hosts, cancel_event=None, progress=None, workers=64):
@@ -490,6 +513,7 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
     _MDNS_STATS["announced"], _MDNS_STATS["failed"] = 0, []
     _MISSES.clear()
     _DENIED.clear()
+    _MISS_INFO.clear()
 
     mdns_thread = None
     try:
@@ -532,6 +556,8 @@ def discover(timeout=6.0, cancel_event=None, deep=True, extra_targets=None, prog
     if _MISSES:
         logger.info("Хости з відкритими портами без eSCL: %s", "; ".join(
             f"{ip}:{','.join(map(str, ports))}" for ip, ports in sorted(_MISSES.items()) if ports)[:1500])
+        for ip, info in sorted(_MISS_INFO.items()):
+            logger.info("Хост без eSCL %s: %s", ip, info)
 
     # Пристрої, оголошені як принтери (IPP), але без відповіді eSCL: показуємо у звіті.
     have = {urllib.parse.urlparse(s.base_url).hostname for s in list(found.values()) + probed}

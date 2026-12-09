@@ -232,3 +232,27 @@ def test_feeder_is_scanned_even_if_status_not_ready(com):
     dev.Properties.d["Document Handling Status"] = Prop(0)
     caps = sc.capabilities().sources[escl.SOURCE_FEEDER]
     assert len(escl.scan(sc, escl.ScanSettings(source=escl.SOURCE_FEEDER), caps)) == 1
+
+
+def disp_error(scode):
+    """Як справжня pywintypes.com_error з Windows: код драйвера схований в excepinfo."""
+    return ComError(-2147352567, "Ошибка.", (0, None, "текст", None, 0, scode - (1 << 32)), None)
+
+
+def test_paper_empty_wrapped_in_dispatch_exception_ends_scan_normally(com):
+    class Feeder(Item):
+        def Transfer(self, fmt):                             # noqa: N802
+            if not self.pages:
+                raise disp_error(wia.ERR_PAPER_EMPTY)
+            return super().Transfer(fmt)
+    sc, _, _ = _scanner(com, Feeder(pages=[b"\xff\xd81", b"\xff\xd82", b"\xff\xd83"]), mask=1)
+    caps = sc.capabilities().sources[escl.SOURCE_FEEDER]
+    pages = escl.scan(sc, escl.ScanSettings(source=escl.SOURCE_FEEDER), caps)
+    assert len(pages) == 3                                   # кінець паперу - не помилка
+
+
+def test_wrapped_driver_errors_are_still_explained(com):
+    sc, _, _ = _scanner(com, Item(fail=disp_error(wia.ERR_COVER_OPEN)))
+    caps = sc.capabilities().sources[escl.SOURCE_PLATEN]
+    with pytest.raises(escl.ScanError, match="кришка"):
+        escl.scan(sc, escl.ScanSettings(), caps)

@@ -83,9 +83,19 @@ def _com():
         pythoncom.CoUninitialize()
 
 
+DISP_E_EXCEPTION = 0x80020009
+
+
 def _hresult(exc):
+    """Справжній код помилки WIA. pywin32 віддає загальний DISP_E_EXCEPTION, а код драйвера
+    (напр. 0x80210003 - папір закінчився) лежить в args[2][5] (scode)."""
     try:
-        return exc.args[0] & 0xFFFFFFFF
+        code = exc.args[0] & 0xFFFFFFFF
+        if code == DISP_E_EXCEPTION and len(exc.args) > 2 and exc.args[2]:
+            scode = exc.args[2][5]
+            if scode:
+                return scode & 0xFFFFFFFF
+        return code
     except Exception:
         return None
 

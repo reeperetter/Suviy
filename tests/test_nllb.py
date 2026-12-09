@@ -210,3 +210,22 @@ def test_dashes_and_unknown_symbol_cleaned():
     core, finish = prepare("(SRS) — AIR BAGS . . . 14")
     assert "—" not in core and core.endswith("air bags")
     assert finish("(SRS) ⁇ подушки") == "(SRS) подушки".upper() + " . . . 14"
+
+
+def test_recommend_model_by_ram():
+    from modules.pdf_translator import nllb
+    assert nllb.recommend_model(None) == "600m"
+    assert nllb.recommend_model(4096) == "600m"
+    assert nllb.recommend_model(8192) == "600m"
+    assert nllb.recommend_model(16384) == "1.3b"
+    assert nllb.recommend_model(65536) == "1.3b"  # 3.3b автоматично не радимо
+
+
+def test_model_hint():
+    from modules.pdf_translator import nllb
+    assert nllb.model_hint("600m", None) == ""
+    assert nllb.model_hint("600m", 8192) == ""
+    assert "точніша" in nllb.model_hint("600m", 16384)
+    assert nllb.model_hint("1.3b", 16384) == ""
+    assert nllb.model_hint("3.3b", 8192).startswith("Увага")
+    assert nllb.model_hint("1.3b", 4096).startswith("Увага")

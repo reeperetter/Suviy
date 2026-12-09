@@ -76,7 +76,37 @@ MODELS = [
         3400, 6.0, "Найточніша, але повільна; потрібно від 8 ГБ пам'яті."),
 ]
 DEFAULT_MODEL = "600m"
+RECOMMEND_HEADROOM = 4      # скільки разів пам'яті ПК має бути більше, ніж потребує модель
+HEAVY_HEADROOM = 2          # менше за це - модель, імовірно, завелика для ПК
+NOT_RECOMMENDED = ("3.3b",)  # дуже повільна на процесорі: автоматично не радимо
 SETTING_KEY = "translate/model"
+
+
+def recommend_model(total_mb):
+    """Найточніша модель, яка комфортно працює на ПК із такою оперативною пам'яттю."""
+    if not total_mb:
+        return DEFAULT_MODEL
+    ok = [m for m in MODELS if m.id not in NOT_RECOMMENDED
+          and total_mb >= m.ram_gb * RECOMMEND_HEADROOM * 1024]
+    return ok[-1].id if ok else MODELS[0].id
+
+
+def model_hint(active_id, total_mb):
+    """Підказка для налаштувань: є точніша модель для цього ПК / обрана завелика. '' - нічого."""
+    if not total_mb:
+        return ""
+    ids = [m.id for m in MODELS]
+    if active_id not in ids:
+        return ""
+    active, rec = MODELS[ids.index(active_id)], MODELS[ids.index(recommend_model(total_mb))]
+    gb = total_mb / 1024
+    if total_mb < active.ram_gb * HEAVY_HEADROOM * 1024:
+        return (f"Увага: на цьому комп'ютері ≈{gb:.0f} ГБ пам'яті - обрана модель може бути завеликою "
+                f"(переклад повільний або перерветься). Радимо: {rec.title}.")
+    if ids.index(rec.id) > ids.index(active.id) and active.id not in NOT_RECOMMENDED:
+        return (f"На цьому комп'ютері ≈{gb:.0f} ГБ пам'яті - підійде й точніша модель: {rec.title}. "
+                "Вона повільніша, але перекладає краще.")
+    return ""
 
 
 def get_spec(model_id=None):

@@ -155,6 +155,8 @@ class SettingsPage(QtWidgets.QWidget):
         sec.addLayout(row)
         self.model_info = self._muted("")
         sec.addWidget(self.model_info)
+        self.model_hint = self._muted("")
+        sec.addWidget(self.model_hint)
         self.model_combo.currentIndexChanged.connect(self._select_model)
         self.nllb_status = QtWidgets.QLabel()
         self.nllb_status.setWordWrap(True)
@@ -276,6 +278,9 @@ class SettingsPage(QtWidgets.QWidget):
         self.model_combo.blockSignals(False)
         self.model_info.setText(
             f"{spec.note} Завантаження ≈ {spec.size_mb} МБ, пам'ять ≈ {spec.ram_gb:g} ГБ.")
+        hint = nllb.model_hint(spec.id, crashlog.total_memory_mb())
+        self.model_hint.setText(hint)
+        self.model_hint.setVisible(bool(hint))
 
         path = nllb.find_model(spec.id)
         if path:

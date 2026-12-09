@@ -5,6 +5,8 @@ import sys
 # Дві копії OpenMP-рантайму в одному процесі (ctranslate2 і інші бібліотеки)
 # на Windows можуть аварійно завершити програму ("OMP: Error #15").
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+# Попередження OpenMP ("Cannot form a team...") у збірці без консолі відкривають чорне вікно.
+os.environ.setdefault("KMP_WARNINGS", "0")
 
 # Пробний запуск CTranslate2 в окремому процесі (захист від аварій моделі): без Qt і журналу.
 if len(sys.argv) > 1 and sys.argv[1] == "--ct2-probe":

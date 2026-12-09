@@ -13,6 +13,7 @@ from typing import Callable
 import pymupdf
 from PyQt5 import QtWidgets
 
+from modules.common.crashlog import logger
 from modules.common.outputs import resolve_output_path
 from modules.pdf_compressor.compressor_core import (
     COMPRESSION_PRESETS, DEFAULT_PRESET_KEY, compress_pdf_file, format_size)
@@ -559,7 +560,7 @@ def run_pdf_pipeline(ctx, make_searchable, translate_targets, lang, dewarp, text
             ctx.progress(base + page_num, total_pages)
 
         try:
-            ctx.log(f"=== {f.name} ===")
+            logger.info("Обробка %s", f.name)
             saved, _low = process_pdf(
                 f.path, tmp, max_dpi, make_searchable, list(translate_targets), None,
                 ctx.log, ctx.cancel, export_text_formats=text_formats,

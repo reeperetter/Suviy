@@ -86,13 +86,6 @@ class ScanWidget(QtWidgets.QWidget):
         self.status.setObjectName("MutedLabel")
         self.status.setWordWrap(True)
         bl.addWidget(self.status)
-        # Звіт пошуку лишається видимим (статус перезаписується іншими повідомленнями).
-        self.report_label = QtWidgets.QLabel("")
-        self.report_label.setObjectName("MutedLabel")
-        self.report_label.setWordWrap(True)
-        self.report_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        self.report_label.setVisible(False)
-        bl.addWidget(self.report_label)
         left.addWidget(box)
 
         opts = QtWidgets.QGroupBox("Параметри")
@@ -243,23 +236,15 @@ class ScanWidget(QtWidgets.QWidget):
             return
         for s in found:
             self._add_scanner(s, select=False)
-        report = getattr(self, "_report", "")
-        if report:
-            self.report_label.setText("Звіт пошуку: " + report)
-            self.report_label.setVisible(True)
         if found:
-            self.status.setText(f"Знайдено: {len(found)}. ({report})" if report
-                                else f"Знайдено: {len(found)}.")
+            self.status.setText(f"Знайдено: {len(found)}.")
             if self.caps is None and self.scanners:
                 self.scanner_combo.setCurrentIndex(0)
                 self._scanner_selected()
         else:
             self.status.setText(
-                "Сканерів із підтримкою eSCL (AirScan) не знайдено. Перевірте, що МФП увімкнено "
-                "й у тій самій мережі; у веб-інтерфейсі МФП має бути ввімкнено AirPrint/Mopria/eSCL. "
-                "Інша підмережа - введіть її через «Додати за адресою» (напр. 192.168.2.0/24). "
-                "Старі моделі без eSCL (лише TWAIN/WSD) ця програма сканувати не вміє."
-                + (f" ({report})" if report else ""))
+                "Сканерів не знайдено. Перевірте, що МФП увімкнено й підключено; "
+                "для іншої підмережі скористайтесь «Додати за адресою».")
 
     def add_by_address(self):
         text, ok = QtWidgets.QInputDialog.getText(

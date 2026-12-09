@@ -91,21 +91,10 @@ def images_to_pdf(image_paths, output_path, log_fn=None, progress_fn=None,
             page.insert_image(pymupdf.Rect(0, 0, w_pt, h_pt),
                               stream=buf.getvalue())
 
-            if log_fn:
-                log_fn(
-                    f"  Додано сторінку {i + 1}/{len(image_paths)}: "
-                    f"{os.path.basename(img_path)}"
-                )
             if progress_fn:
                 progress_fn(i + 1, len(image_paths))
         doc.save(output_path, garbage=3, deflate=True)
     finally:
         doc.close()
 
-    if log_fn and total_before > 0:
-        final_size = os.path.getsize(output_path)
-        log_fn(
-            f"  Стиснення: вихідні зображення ~{total_before / 1_048_576:.1f} МБ "
-            f"→ підсумковий PDF {final_size / 1_048_576:.1f} МБ"
-        )
     return output_path

@@ -36,7 +36,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from modules.common import net
-from modules.common.crashlog import logger, memory_status, memory_text
+from modules.common.crashlog import hide_console, logger, memory_status, memory_text
 from modules.common.settings import app_settings
 from .text_prep import prepare
 
@@ -424,6 +424,7 @@ class NllbTranslator:
             ascii_safe_dir(model_path), device="cpu", compute_type=compute_type,
             inter_threads=1, intra_threads=threads)
         self._lock = threading.Lock()
+        hide_console()
         logger.info("Модель завантажено (%s)", memory_text())
 
     def _count(self, text):
@@ -467,6 +468,7 @@ class NllbTranslator:
                     beam_size=4,
                     max_decoding_length=MAX_SEGMENT_TOKENS * 2,
                 )
+                hide_console()
                 for k, out in zip(idx, outs):
                     tokens = out.hypotheses[0][1:]  # без мовного префікса
                     translated[k] = self.sp.decode(tokens).strip()

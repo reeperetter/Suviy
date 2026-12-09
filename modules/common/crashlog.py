@@ -141,6 +141,18 @@ def vc_runtime_text():
         return f"помилка: {e}"
 
 
+def hide_console():
+    """Закриває випадкове консольне вікно (його може відкрити нативна бібліотека) у збірці Windows."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    try:
+        import ctypes
+        if ctypes.windll.kernel32.GetConsoleWindow():
+            ctypes.windll.kernel32.FreeConsole()
+    except Exception:
+        pass
+
+
 def memory_status():
     """(RSS процесу, вільна пам'ять системи) у МБ або None, якщо не вдалося."""
     try:

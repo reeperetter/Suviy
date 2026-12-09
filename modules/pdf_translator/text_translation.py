@@ -1,6 +1,7 @@
 """Переклад рядків: визначення мови, NLLB, глосарій."""
 import re
 
+from modules.common.crashlog import logger
 from . import nllb
 from .paragraphs import group_lines, join_paragraph, split_by_widths
 from .errors import ProcessingCancelled
@@ -77,9 +78,7 @@ def translate_lines(lines_list, target_lang="uk", source_lang="auto", log_fn=Non
         raise RuntimeError(
             f"Мову оригіналу '{actual_source}' не підтримує переклад. "
             "Оберіть її вручну у списку «Мова оригіналу».")
-    if log_fn:
-        log_fn(f"  Переклад: {src} -> {tgt}"
-               + (" (мову оригіналу визначено автоматично)" if auto else ""))
+    logger.info("Переклад: %s -> %s%s", src, tgt, " (мову визначено автоматично)" if auto else "")
 
     return nllb.get_translator().translate(
         lines_list, src, tgt, cancel_event=cancel_event)

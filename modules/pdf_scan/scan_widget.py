@@ -13,7 +13,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.crashlog import logger
 from modules.common.settings import app_settings
-from modules.pdf_scan import assemble, escl, sane, wia
+from modules.pdf_scan import assemble, escl, ranges, sane, wia
 
 
 class _Bridge(QtCore.QObject):
@@ -223,7 +223,8 @@ class ScanWidget(QtWidgets.QWidget):
         def work():
             try:
                 usb = wia.discover() + sane.discover()    # USB-сканери (Windows/Linux) - першими
-                found = escl.discover(timeout=6.0, progress=self._bridge.progress.emit)
+                found = escl.discover(timeout=6.0, progress=self._bridge.progress.emit,
+                                      extra_targets=ranges.load(app_settings()))
                 self._report = found.report
                 self._bridge.scanners.emit(usb + list(found), "")
             except Exception as e:
@@ -252,10 +253,16 @@ class ScanWidget(QtWidgets.QWidget):
         text, ok = QtWidgets.QInputDialog.getText(
             self, "Додати сканер",
             "IP-адреса або ім'я МФП (напр. 192.168.1.50 чи 192.168.1.50:8080).\n"
-            "Щоб знайти всі МФП іншої мережі - діапазон: 192.168.2.0/24 або 192.168.2.10-80:")
+            "Щоб знайти всі МФП іншої мережі - діапазон: 192.168.2.0/24 або 192.168.2.10-80.\n"
+            "Діапазони запам'ятовуються й перевіряються при кожному пошуку; "
+            "щоб їх забути, введіть «скинути»:")
         if not ok or not text.strip():
             return
         text = text.strip()
+        if ranges.is_reset(text):
+            ranges.clear(app_settings())
+            self.status.setText("Збережені діапазони очищено.")
+            return
         self.status.setText("Перевірка сканера…")
         self._set_busy(True)
 
@@ -267,6 +274,8 @@ class ScanWidget(QtWidgets.QWidget):
                     self._report = found.report
                     for s in found:
                         self._remember_manual(s)
+                    if len(found):
+                        ranges.remember(app_settings(), text)
                     self._bridge.scanners.emit(list(found), "")
                     return
                 s = escl.scanner_from_address(text)

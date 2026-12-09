@@ -13,7 +13,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.crashlog import logger
 from modules.common.settings import app_settings
-from modules.pdf_scan import assemble, escl, wia
+from modules.pdf_scan import assemble, escl, sane, wia
 
 
 class _Bridge(QtCore.QObject):
@@ -60,8 +60,8 @@ class ScanWidget(QtWidgets.QWidget):
         title.setObjectName("HomeTitle")
         left.addWidget(title)
         hint = QtWidgets.QLabel(
-            "USB-сканери й МФП (Windows, потрібен встановлений драйвер) та мережеві пристрої "
-            "з підтримкою AirScan (eSCL) - вони мають бути в тій самій мережі.")
+            "USB-сканери й МФП (Windows: потрібен драйвер; Linux: пакет sane-utils) та мережеві "
+            "пристрої з підтримкою AirScan (eSCL) - вони мають бути в тій самій мережі.")
         hint.setObjectName("MutedLabel")
         hint.setWordWrap(True)
         hint.setMaximumWidth(360)
@@ -222,7 +222,7 @@ class ScanWidget(QtWidgets.QWidget):
 
         def work():
             try:
-                usb = wia.discover()                      # USB-сканери Windows - першими
+                usb = wia.discover() + sane.discover()    # USB-сканери (Windows/Linux) - першими
                 found = escl.discover(timeout=6.0, progress=self._bridge.progress.emit)
                 self._report = found.report
                 self._bridge.scanners.emit(usb + list(found), "")

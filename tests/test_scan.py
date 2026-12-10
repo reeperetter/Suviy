@@ -336,3 +336,13 @@ def test_host_without_escl_is_described_in_log(monkeypatch, caplog):
     assert escl.probe_host("10.0.0.7") is None
     info = escl._MISS_INFO["10.0.0.7"]
     assert "http:80 /eSCL→404" in info and "Web-Server/3.0" in info and "Ricoh Web Image Monitor" in info
+
+
+def test_default_resolutions_reach_1200():
+    from modules.pdf_scan import sane, wia
+    assert wia.DEFAULT_RESOLUTIONS[-1] == 1200 and sane.DEFAULT_RESOLUTIONS[-1] == 1200
+    caps = escl.parse_capabilities("""<scan:ScannerCapabilities xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm"><scan:Platen><scan:PlatenInputCaps>
+      <scan:SupportedResolutions><scan:ResolutionRange><scan:XResolution><scan:Min>75</scan:Min></scan:XResolution></scan:ResolutionRange></scan:SupportedResolutions>
+      </scan:PlatenInputCaps></scan:Platen></scan:ScannerCapabilities>""") if hasattr(escl, "parse_capabilities") else None
+    if caps is not None:
+        assert caps.sources[escl.SOURCE_PLATEN].resolutions[-1] == 1200

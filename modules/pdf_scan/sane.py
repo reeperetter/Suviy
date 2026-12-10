@@ -28,7 +28,7 @@ SKIP_BACKENDS = ("airscan:", "escl:")  # мережеві eSCL - у нашого
 COLOR_NAMES = ("color", "colour", "true color", "24bit color", "rgb")
 GRAY_NAMES = ("gray", "grey", "grayscale", "greyscale")
 BW_NAMES = ("lineart", "black & white", "black and white", "binary", "halftone")
-DEFAULT_RESOLUTIONS = [150, 200, 300, 600]
+DEFAULT_RESOLUTIONS = [150, 200, 300, 600, 1200]
 MM_PER_300TH = 25.4 / 300
 
 

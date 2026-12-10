@@ -4,6 +4,10 @@ import io
 import pymupdf
 from PIL import Image
 
+# Скан A4 у 1200 dpi - ~140 млн пікселів (більше за типовий ліміт Pillow); дані йдуть
+# від власного сканера користувача, тож обмеження піднімаємо.
+Image.MAX_IMAGE_PIXELS = 600_000_000
+
 
 def to_image_page(data, mime, dpi=300):
     """Сторінка від сканера -> [(bytes, mime)] у вигляді зображень.

@@ -341,12 +341,12 @@ class ScanWidget(QtWidgets.QWidget):
         fill(self.color_combo, [(escl.COLOR_TITLES.get(m, m), m) for m in modes
                                 if m in escl.COLOR_TITLES] or [("Кольоровий", "RGB24")],
              s.value("scan/color", "RGB24"), "RGB24")
-        dpis = sc.resolutions or [150, 300, 600]
+        dpis = sc.resolutions or [150, 300, 600, 1200]
         try:
             saved_dpi = int(s.value("scan/dpi", 300))
         except (TypeError, ValueError):
             saved_dpi = 300
-        fill(self.dpi_combo, [(str(d), d) for d in dpis], saved_dpi,
+        fill(self.dpi_combo, [(str(d) + (" - дуже великий файл" if d >= 1200 else ""), d) for d in dpis], saved_dpi,
              min(dpis, key=lambda d: abs(d - 300)))
         papers = [(k, k) for k in escl.PAPER_SIZES] + [("Максимальна область сканера", "max")]
         fill(self.paper_combo, papers, s.value("scan/paper", "A4"), "A4")

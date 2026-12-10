@@ -145,7 +145,7 @@ def _parse_source(caps_elem):
     rng = _child(caps_elem, "ResolutionRange")
     if rng is not None:
         lo = _int(_child(rng, "XResolution"), "Min", 75)
-        hi = _int(_child(rng, "XResolution"), "Max", 600)
+        hi = _int(_child(rng, "XResolution"), "Max", 1200)
         discrete = [d for d in STANDARD_DPI if lo <= d <= hi] or discrete
         discrete = [d for d in discrete if lo <= d <= hi] or discrete
     sc.resolutions = sorted(set(discrete))

@@ -56,3 +56,34 @@ def test_glossary_retry_when_marker_lost(monkeypatch):
     r = pp.translate_with_glossary(["say Acme now"], {"Acme"},
                                    target_lang="uk", source_lang="en")
     assert r == ["SAY ACME NOW"] and len(calls) == 2
+
+
+def test_cover_rect_pads_but_stays_off_neighbours():
+    import pymupdf
+    from modules.pdf_translator.pdf_layout import cover_rect
+    r = pymupdf.Rect(50, 100, 150, 112)
+    above, below = pymupdf.Rect(50, 86, 150, 98), pymupdf.Rect(50, 114, 150, 126)
+    free = cover_rect(r, [])
+    assert free.y0 < r.y0 - 2 and free.y1 > r.y1 + 2 and free.x0 < r.x0 and free.x1 > r.x1
+    tight = cover_rect(r, [above, below])
+    assert tight.y0 >= (above.y1 + r.y0) / 2 - 1e-6 and tight.y1 <= (below.y0 + r.y1) / 2 + 1e-6
+    assert tight.y0 <= r.y0 and tight.y1 >= r.y1
+
+
+def test_translation_uses_free_space_and_not_tiny(make_pdf):
+    """Довший переклад займає вільне місце праворуч і не дрібнішає без потреби."""
+    import pymupdf
+    from modules.pdf_translator.pdf_layout import draw_translated, find_unicode_font
+    font = find_unicode_font()
+    d = pymupdf.open()
+    pg = d.new_page(width=400, height=200)
+    rect = pymupdf.Rect(30, 50, 90, 62)
+    fs = draw_translated(pg, [rect], "Дуже довгий переклад короткого рядка", font, others=[])
+    assert fs >= 0.85 * 0.85 * rect.height - 0.5         # майже без стискання
+    right = max(b[2] for b in pg.get_text("blocks"))
+    assert right <= pg.rect.x1 - 17                          # не виходить за праве поле
+    # сусід праворуч обмежує розширення: текст стає дрібнішим або переходить на 2 рядки
+    pg2 = d.new_page(width=400, height=200)
+    neighbour = pymupdf.Rect(120, 50, 180, 62)
+    draw_translated(pg2, [rect], "Дуже довгий переклад короткого рядка", font, others=[neighbour])
+    assert max(b[2] for b in pg2.get_text("blocks")) <= neighbour.x0

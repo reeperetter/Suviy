@@ -84,7 +84,7 @@ def line_to_pixel_bbox(line, scale_x, scale_y):
     """Перетворює bbox рядка у координати пікселів зображення."""
     x0, y0, x1, y1 = line["bbox"]
     if line.get("page_coords"):
-        return (x0 / scale_x, y0 / scale_y, x1 / scale_y, y1 / scale_y)
+        return (x0 / scale_x, y0 / scale_y, x1 / scale_x, y1 / scale_y)
     return line["bbox"]
 
 
@@ -140,3 +140,128 @@ def sample_bg_color(pil_img, bbox, pad=4):
         return (vals[mid - 1] + vals[mid]) / 2
 
     return (median(samples_r) / 255, median(samples_g) / 255, median(samples_b) / 255)
+
+
+# ---------------------------------------------------------------- розкладка
+def cover_rect(rect, others, pad_y=0.2, pad_x=0.1, bounds=None):
+    """Область, яку треба зафарбувати під старим рядком: рамка рядка з запасом
+    (OCR-рамки тісні, а гліфи мають виносні елементи й згладжені краї), але без
+    заходу в сусідні рядки: межа - середина проміжку між рядками."""
+    r = pymupdf.Rect(rect)
+    h = max(r.height, 1.0)
+    c = pymupdf.Rect(r.x0 - max(1.0, pad_x * h), r.y0 - max(1.0, pad_y * h),
+                     r.x1 + max(1.0, pad_x * h), r.y1 + max(1.0, pad_y * h))
+    for o in others:
+        o = pymupdf.Rect(o)
+        if o.x1 <= r.x0 or o.x0 >= r.x1:
+            continue                           # по горизонталі не перетинається
+        mid_y = (o.y0 + o.y1) / 2
+        if mid_y < (r.y0 + r.y1) / 2:           # сусід над рядком
+            c.y0 = max(c.y0, min(r.y0, (o.y1 + r.y0) / 2))
+        else:                                   # сусід під рядком
+            c.y1 = min(c.y1, max(r.y1, (o.y0 + r.y1) / 2))
+    if bounds is not None:
+        c &= pymupdf.Rect(bounds)
+    return c
+
+
+def free_right(rect, others, page_rect, margin=18):
+    """Найдальша межа вправо від рядка: найближчий чужий текст на тому ж рядку
+    або праве поле сторінки."""
+    lim = page_rect.x1 - margin
+    for o in others:
+        o = pymupdf.Rect(o)
+        if o.x0 >= rect.x1 - 0.5 and o.y0 < rect.y1 and o.y1 > rect.y0:
+            lim = min(lim, o.x0 - 4)
+    return max(lim, rect.x1)
+
+
+def free_below(rect, others, page_rect, x1=None, margin=18):
+    """Межа вниз: початок найближчого чужого тексту під рядком або нижнє поле."""
+    x1 = rect.x1 if x1 is None else x1
+    lim = page_rect.y1 - margin
+    for o in others:
+        o = pymupdf.Rect(o)
+        if o.y0 >= rect.y1 - 0.5 and o.x0 < x1 and o.x1 > rect.x0:
+            lim = min(lim, o.y0 - 1)
+    return max(lim, rect.y1)
+
+
+def wrap_words(text, font, fs, widths):
+    """Жадібний перенос за словами; widths[0] - ширина першого рядка, widths[1] -
+    наступних. Надто довге слово лишається цілим на своєму рядку."""
+    lines, cur = [], ""
+    for word in text.split():
+        trial = word if not cur else cur + " " + word
+        w = widths[0] if not lines else widths[1]
+        if cur and font.text_length(trial, fontsize=fs) > w:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def layout_block(text, font, x_first, x_rest, x1, top_base, bottom, max_fs, pitch_orig=0.0,
+                 min_fs=4.0):
+    """Найбільший кегль <= max_fs, за якого текст вкладається в блок: повертає
+    (fs, pitch, lines, base0, fits). base0 - базова лінія першого рядка."""
+    fs = max_fs
+    best = None
+    while fs >= min_fs - 1e-6:
+        pitch = max(fs * 1.2, min(pitch_orig, fs * 1.5)) if pitch_orig else fs * 1.2
+        lines = wrap_words(text, font, fs, (max(x1 - x_first, 1.0), max(x1 - x_rest, 1.0)))
+        base0 = top_base - 0.15 * fs
+        last = base0 + (len(lines) - 1) * pitch
+        best = (fs, pitch, lines, base0, last + 0.25 * fs <= bottom + 0.5)
+        if best[4]:
+            return best
+        fs -= 0.25
+    return best
+
+
+def draw_translated(page, rects, text, fontfile, others, color=(0, 0, 0), fontname="cyr1"):
+    """Малює переклад одного рядка або абзацу (rects - рамки його рядків у
+    системі сторінки). Використовує вільне місце праворуч і знизу, а абзац
+    переносить заново в усю його область, тож кегль однаковий і не дрібніє
+    через розподіл по рядках."""
+    try:
+        font = pymupdf.Font(fontfile=fontfile)
+    except Exception:
+        font = pymupdf.Font("helv")
+    pr = page.rect
+    n = len(rects)
+    mean_h = sum(r.height for r in rects) / n
+    max_fs = max(4.0, mean_h * 0.85)
+    u = pymupdf.Rect(rects[0])
+    for r in rects[1:]:
+        u |= r
+    x_first = rects[0].x0
+    x_rest = min(r.x0 for r in rects[1:]) if n > 1 else x_first
+    pitch_orig = (rects[-1].y1 - rects[0].y1) / (n - 1) if n > 1 else 0.0
+    if n > 1:
+        max_fs = min(max_fs, max(4.0, pitch_orig / 1.2 * 1.05))
+        x1 = u.x1
+        bottom = min(free_below(u, others, pr), u.y1 + 1.5 * pitch_orig)
+        bottom = max(bottom, u.y1 + 0.25 * mean_h)
+        res = layout_block(text, font, x_first, x_rest, x1, rects[0].y1, bottom, max_fs, pitch_orig)
+    else:
+        r = rects[0]
+        need = font.text_length(text, fontsize=max_fs)
+        x1 = min(free_right(r, others, pr), max(r.x1, r.x0 + need * 1.02))
+        res = layout_block(text, font, x_first, x_rest, x1, r.y1, r.y1 + 0.3 * r.height, max_fs)
+        if res[0] < 0.75 * max_fs:       # дрібно: пробуємо два рядки, якщо знизу вільно
+            low = min(free_below(r, others, pr, x1=x1), r.y1 + r.height)
+            if low > r.y1 + 0.5 * r.height:
+                alt = layout_block(text, font, x_first, x_rest, x1, r.y1, low, max_fs,
+                                   pitch_orig=r.height)
+                if alt[4] and alt[0] >= res[0] * 1.15:
+                    res = alt
+    fs, pitch, lines, base0, _ = res
+    for i, ln in enumerate(lines):
+        x = x_first if i == 0 else x_rest
+        page.insert_text(pymupdf.Point(x, base0 + i * pitch), ln, fontsize=fs, fontfile=fontfile,
+                         fontname=fontname, color=color)
+    return fs

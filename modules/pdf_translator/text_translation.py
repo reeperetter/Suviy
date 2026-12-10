@@ -146,16 +146,18 @@ def translate_with_glossary(texts, glossary, **kwargs):
     return result
 
 
-def translate_paragraphs(lines, glossary, **kwargs):
-    """Переклад рядків сторінки з урахуванням абзаців: сусідні рядки одного
-    абзацу перекладаються разом, а результат розкладається назад по
-    оригінальних рядках. Повертає список тієї ж довжини, що й lines."""
+def translate_groups(lines, glossary, **kwargs):
+    """Групує рядки в абзаци й перекладає їх. Повертає (групи індексів, переклади
+    груп у тому ж порядку)."""
     groups = group_lines(lines)
     joined = [join_paragraph([lines[i]["text"] for i in g]) for g in groups]
-    translated = translate_with_glossary(joined, glossary, **kwargs)
+    return groups, translate_with_glossary(joined, glossary, **kwargs)
 
+
+def spread_groups(lines, groups, texts):
+    """Розкладає переклади абзаців назад по оригінальних рядках."""
     result = [""] * len(lines)
-    for g, text in zip(groups, translated):
+    for g, text in zip(groups, texts):
         if len(g) == 1:
             result[g[0]] = text
             continue
@@ -163,3 +165,11 @@ def translate_paragraphs(lines, glossary, **kwargs):
         for i, piece in zip(g, split_by_widths(text or "", widths)):
             result[i] = piece
     return result
+
+
+def translate_paragraphs(lines, glossary, **kwargs):
+    """Переклад рядків сторінки з урахуванням абзаців: сусідні рядки одного
+    абзацу перекладаються разом, а результат розкладається назад по
+    оригінальних рядках. Повертає список тієї ж довжини, що й lines."""
+    groups, texts = translate_groups(lines, glossary, **kwargs)
+    return spread_groups(lines, groups, texts)

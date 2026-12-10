@@ -4,6 +4,7 @@ import re
 import pymupdf
 
 from modules.pdf_convert.converters import FONT_PATH
+from modules.pdf_translator.pdf_layout import cover_rect, sample_bg_color
 
 
 def rotate_pdf(src, out_path, angle, pages=None):
@@ -197,6 +198,39 @@ def _insert_fitted(page, rect, text, size, kw, color, align, rotate, others=(), 
     return fs
 
 
+def _has_hidden_text(page, rect):
+    """Чи є в області невидимий текст (шар розпізнавання над скан-зображенням)."""
+    try:
+        return any(t.get("type") == 3 and pymupdf.Rect(t["bbox"]).intersects(rect)
+                   for t in page.get_texttrace())
+    except Exception:
+        return False
+
+
+def _paint_over_scan(page, rect, rotate, others, dpi=96):
+    """Старий текст скану - частина зображення: редакція його не прибирає. Зафарбовуємо
+    область кольором фону, взятим довкола неї, щоб старий текст не просвічував."""
+    bounds = pymupdf.Rect(page.rect * page.derotation_matrix)   # координати тексту - без повороту сторінки
+    if rotate in (0, 180):
+        cover = cover_rect(rect, others, bounds=bounds)
+    else:
+        w = max(rect.width, 1.0)
+        cover = pymupdf.Rect(rect.x0 - 0.2 * w, rect.y0 - 0.1 * w, rect.x1 + 0.2 * w, rect.y1 + 0.1 * w) & bounds
+    if cover.is_empty:
+        return
+    sc = dpi / 72.0
+    try:
+        from PIL import Image
+        pix = page.get_pixmap(dpi=dpi)
+        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples) if pix.n == 3 \
+            else Image.frombytes("RGB", (pix.width, pix.height), pymupdf.Pixmap(pymupdf.csRGB, pix).samples)
+        view = cover * page.rotation_matrix            # координати на екрані (з поворотом сторінки)
+        bg = sample_bg_color(img, (view.x0 * sc, view.y0 * sc, view.x1 * sc, view.y1 * sc))
+    except Exception:
+        bg = (1, 1, 1)
+    page.draw_rect(cover, color=bg, fill=bg, overlay=True, width=0)
+
+
 def apply_text_edit(page, edit):
     """Замінює текст в області edit['bbox'] (редакція старого тексту + новий текст)."""
     rect = pymupdf.Rect(edit["bbox"])
@@ -210,8 +244,11 @@ def apply_text_edit(page, edit):
         kill.y0, kill.y1 = rect.y0 + inset, rect.y1 - inset
     else:
         kill.x0, kill.x1 = rect.x0 + inset, rect.x1 - inset
+    scan_text = _has_hidden_text(page, rect)
     page.add_redact_annot(kill, fill=False)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    if scan_text:
+        _paint_over_scan(page, rect, rotate, others)
     text = edit["text"]
     if not text.strip():
         return

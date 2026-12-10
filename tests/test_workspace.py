@@ -664,3 +664,25 @@ def test_file_list_shows_several_files_by_default(qapp):
         qapp.processEvents()
     assert page.list.viewport().height() >= 150
     page.close()
+
+
+def test_edit_scanned_text_hides_old_text(tmp_path):
+    """У скані старий текст - частина зображення: після правки його не видно."""
+    from modules.workspace import ops
+    src = pymupdf.open()
+    sp = src.new_page(width=300, height=160)
+    sp.draw_rect((0, 0, 300, 160), color=(0.96, 0.9, 0.7), fill=(0.96, 0.9, 0.7))
+    sp.insert_text((30, 60), "Old scanned line one", fontsize=16, fontname="helv")
+    png = sp.get_pixmap(dpi=200).tobytes("png")
+    for rot in (0, 90):
+        d = pymupdf.open()
+        pg = d.new_page(width=300, height=160)
+        pg.insert_image(pg.rect, stream=png)
+        pg.insert_text((30, 60), "Old scanned line one", fontsize=16, fontname="helv", render_mode=3)
+        pg.set_rotation(rot)
+        r = ops.extract_regions(pg)[0]
+        ops.apply_text_edit(pg, {"bbox": r["bbox"], "text": "", "size": r["size"], "family": "sans",
+                                 "color": r["color"], "rotate": r["rotate"]})
+        pix = pg.get_pixmap(dpi=72)
+        colors = {pix.pixel(x, y) for x in range(0, pix.width, 3) for y in range(0, pix.height, 3)}
+        assert len(colors) == 1, f"старий текст досі видно (поворот {rot})"

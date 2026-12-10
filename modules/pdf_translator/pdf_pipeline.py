@@ -23,11 +23,14 @@ from .errors import ProcessingCancelled
 from .images_pdf import IMAGE_EXTENSIONS, images_to_pdf  # noqa: F401  (реекспорт)
 from .ocr import (detect_and_fix_orientation, ocr_lines_from_image,
                   ocr_worker_count)
+from .paragraphs import join_paragraph
 from .pdf_layout import (BUNDLED_FONT, FALLBACK_FONTS,  # noqa: F401  (реекспорт)
-                         extract_lines_from_page, find_unicode_font, fit_fontsize,
-                         line_to_pixel_bbox, line_to_rect, sample_bg_color)
+                         cover_rect, draw_translated, extract_lines_from_page,
+                         find_unicode_font, fit_fontsize, line_to_pixel_bbox,
+                         line_to_rect, sample_bg_color)
 from .text_export import save_text_outputs  # noqa: F401  (реекспорт)
-from .text_translation import (detect_text_language, translate_lines,  # noqa: F401
+from .text_translation import (detect_text_language, spread_groups,  # noqa: F401
+                               translate_groups, translate_lines,
                                translate_paragraphs, translate_with_glossary)
 
 
@@ -281,17 +284,18 @@ def _process_pdf_core(
 
             # 2) Translated PDF
             if translate_targets:
-                translations = {}
+                translations, group_data = {}, {}
                 if lines:
                     for lang in translate_targets:
                         logger.info("Стор. %s/%s: переклад %d рядків -> %s",
                                     page_num, n_pages, len(lines), lang)
-                        translated_lines = translate_paragraphs(
+                        groups, texts = translate_groups(
                             lines, glossary, target_lang=lang,
                             source_lang=source_lang, log_fn=log_fn,
                             cancel_event=cancel_event
                         )
-                        translations[lang] = translated_lines
+                        group_data[lang] = (groups, texts)
+                        translations[lang] = spread_groups(lines, groups, texts)
 
                 if export_text_formats:
                     for lang in translate_targets:
@@ -299,44 +303,40 @@ def _process_pdf_core(
                             lang, [])) if lines else ""
                         translated_page_texts[lang].append(text)
 
+                page_rect = pymupdf.Rect(0, 0, page_w, page_h)
+                line_rects = [line_to_rect(ln, scale_x, scale_y) for ln in lines]
                 for lang in translate_targets:
                     tp = out_translated[lang].new_page(width=page_w, height=page_h)
                     tp.insert_image(tp.rect, stream=img_bytes)
                     if not lines:
                         continue
-                    translated_lines = translations[lang]
+                    groups, texts = group_data[lang]
 
                     to_draw = []
-                    for line, tr_text in zip(lines, translated_lines):
-                        orig_text = line["text"].strip()
-                        tr_text_stripped = (tr_text or "").strip()
-                        if tr_text_stripped.lower() == orig_text.lower():
+                    for g, tr_text in zip(groups, texts):
+                        orig_text = join_paragraph([lines[i]["text"] for i in g]).strip()
+                        tr_text = (tr_text or "").strip()
+                        if tr_text.lower() == orig_text.lower():
                             continue
-                        rect = line_to_rect(line, scale_x, scale_y)
-                        if rect.is_empty or rect.width <= 0 or rect.height <= 0:
+                        rects = [line_rects[i] for i in g]
+                        if any(r.is_empty or r.width <= 0 or r.height <= 0 for r in rects):
                             continue
-                        px_bbox = line_to_pixel_bbox(line, scale_x, scale_y)
-                        bg = sample_bg_color(pil_img, px_bbox)
-                        cover = pymupdf.Rect(rect.x0 - 1, rect.y0 - 1,
-                                          rect.x1 + 1, rect.y1 + 1)
-                        tp.draw_rect(cover, color=bg, fill=bg, overlay=True)
-                        to_draw.append((rect, tr_text))
+                        mine = set(g)
+                        others = [line_rects[i] for i in range(len(lines)) if i not in mine]
+                        for i in g:
+                            rect = line_rects[i]
+                            around = [line_rects[j] for j in range(len(lines)) if j != i]
+                            cover = cover_rect(rect, around, bounds=page_rect)
+                            px = (cover.x0 / scale_x, cover.y0 / scale_y,
+                                  cover.x1 / scale_x, cover.y1 / scale_y)
+                            bg = sample_bg_color(pil_img, px)
+                            tp.draw_rect(cover, color=bg, fill=bg, overlay=True)
+                        if tr_text:
+                            to_draw.append((rects, tr_text, others))
 
-                    for rect, tr_text in to_draw:
-                        if not tr_text:
-                            continue
-                        fs = fit_fontsize(tr_text, rect.width,
-                                          rect.height, fontfile)
-                        baseline = pymupdf.Point(rect.x0, rect.y1 - 0.15 * fs)
+                    for rects, tr_text, others in to_draw:
                         try:
-                            tp.insert_text(
-                                baseline,
-                                tr_text,
-                                fontsize=fs,
-                                fontfile=fontfile,
-                                fontname="cyr1",
-                                color=(0, 0, 0),
-                            )
+                            draw_translated(tp, rects, tr_text, fontfile, others)
                         except Exception as e:
                             log_fn(f"  [!] Пропущено рядок (переклад {lang}): {e}")
 

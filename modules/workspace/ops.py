@@ -232,23 +232,28 @@ def _paint_over_scan(page, rect, rotate, others, dpi=96):
 
 
 def apply_text_edit(page, edit):
-    """Замінює текст в області edit['bbox'] (редакція старого тексту + новий текст)."""
+    """Замінює текст: старий (область edit['src'], за замовчуванням bbox) прибирається,
+    новий стає в область edit['bbox']. src=None - нічого не прибирати (новий об'єкт)."""
     rect = pymupdf.Rect(edit["bbox"])
     rotate = edit.get("rotate", 0)
-    others = [r["bbox"] for r in extract_regions(page, "line")
-              if (pymupdf.Rect(r["bbox"]) & rect).get_area() < 0.5 * rect.get_area()]
-    # трохи стискаємо область видалення впоперек рядка, щоб не зачепити сусідні рядки
-    inset = min(rect.width, rect.height) * 0.18
-    kill = pymupdf.Rect(rect)
-    if rotate in (0, 180):
-        kill.y0, kill.y1 = rect.y0 + inset, rect.y1 - inset
+    src = pymupdf.Rect(edit["bbox"] if "src" not in edit else edit["src"]) if edit.get("src", 0) is not None else None
+    if src is not None:
+        others = [r["bbox"] for r in extract_regions(page, "line")
+                  if (pymupdf.Rect(r["bbox"]) & src).get_area() < 0.5 * src.get_area()]
+        # трохи стискаємо область видалення впоперек рядка, щоб не зачепити сусідні рядки
+        inset = min(src.width, src.height) * 0.18
+        kill = pymupdf.Rect(src)
+        if rotate in (0, 180):
+            kill.y0, kill.y1 = src.y0 + inset, src.y1 - inset
+        else:
+            kill.x0, kill.x1 = src.x0 + inset, src.x1 - inset
+        scan_text = _has_hidden_text(page, src)
+        page.add_redact_annot(kill, fill=False)
+        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+        if scan_text:
+            _paint_over_scan(page, src, rotate, others)
     else:
-        kill.x0, kill.x1 = rect.x0 + inset, rect.x1 - inset
-    scan_text = _has_hidden_text(page, rect)
-    page.add_redact_annot(kill, fill=False)
-    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
-    if scan_text:
-        _paint_over_scan(page, rect, rotate, others)
+        others = [r["bbox"] for r in extract_regions(page, "line")]
     text = edit["text"]
     if not text.strip():
         return

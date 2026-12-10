@@ -298,6 +298,11 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtG
         p.drawLine(8, 16, 4, 12)
         p.drawLine(8, 16, 12, 12)
 
+    elif icon_type == "redo":
+        p.drawArc(QtCore.QRectF(7, 9, 17, 15), 0 - 10 * 16, 190 * 16)
+        p.drawLine(24, 16, 28, 12)
+        p.drawLine(24, 16, 20, 12)
+
     elif icon_type == "check":
         p.drawLine(7, 17, 13, 23)
         p.drawLine(13, 23, 25, 9)

@@ -1,7 +1,7 @@
 import os
 
 import pymupdf
-from PyQt5 import QtCore, QtTest, QtWidgets
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 
 from modules.workspace.files import WorkspaceModel
 
@@ -555,8 +555,21 @@ def test_edit_text_action_flow(qapp, tmp_path):
     txt = act.work[0].get_text()
     assert "Hello AGAIN" in txt and "NEW" not in txt and "Ціна 250 грн" in txt
 
+    act.undo_last()                                           # скасовує останню ДІЮ (повторну правку Hello)
+    txt = act.work[0].get_text()
+    assert len(act.edits) == 2 and "Hello NEW" in txt and "AGAIN" not in txt and "Ціна 250 грн" in txt
+    act.redo_last()
+    assert "Hello AGAIN" in act.work[0].get_text()
     act.undo_last()
-    assert len(act.edits) == 1 and "Hello AGAIN" in act.work[0].get_text() and "250" not in act.work[0].get_text()
+    act.undo_last()                                           # скасовано й правку «Ціна»
+    assert len(act.edits) == 1 and "250" not in act.work[0].get_text() and "Hello NEW" in act.work[0].get_text()
+    assert act.session.can_redo
+    act.redo_last()
+    act.redo_last()
+    assert "Hello AGAIN" in act.work[0].get_text() and "Ціна 250 грн" in act.work[0].get_text()
+    act.undo_last()
+    act.undo_last()                                           # лишається одна правка: Hello NEW
+    assert len(act.edits) == 1 and "Hello NEW" in act.work[0].get_text()
 
     # друга сторінка
     page.preview.goto(1)
@@ -564,7 +577,7 @@ def test_edit_text_action_flow(qapp, tmp_path):
 
     run_action(qapp, page, "edit")
     with pymupdf.open(str(tmp_path / "e_ред.pdf")) as d:
-        assert "Hello AGAIN" in d[0].get_text() and "Second line stays" in d[0].get_text()
+        assert "Hello NEW world" in d[0].get_text() and "Second line stays" in d[0].get_text()
         assert "Page two" in d[1].get_text()
     with pymupdf.open(str(tmp_path / "e.pdf")) as d:         # оригінал не змінено
         assert "old world" in d[0].get_text()
@@ -745,3 +758,87 @@ def test_print_action_in_workspace_and_shortcut(qapp, tmp_path):
     pg = w.workspace_page
     assert [a.id for a in pg.actions][-1] == "print" and "print" in pg.action_buttons
     assert "Ctrl+P" in w.shortcuts
+
+
+def test_editor_move_resize_delete_revert(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "m.pdf")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    _pick(page, "Hello")
+    act.text_edit.setPlainText("Hello MOVED")
+    act.apply_edit()
+    assert act.obj_map == [0] and page.preview.view.objects      # з'явилась рамка об'єкта
+    # клік на рамку виділяє правку й підвантажує її параметри
+    page.preview.object_selected.emit(0)
+    assert act.sel_edit == 0 and act.text_edit.toPlainText() == "Hello MOVED" and act.btn_revert.isEnabled()
+    # переміщення: нова рамка на 100 pt нижче (частки сторінки 400x300)
+    x0, y0, x1, y1 = act.edits[0]["bbox"]
+    frac = (x0 / 400, (y0 + 100) / 300, x1 / 400, (y1 + 100) / 300)
+    page.preview.object_moved.emit(0, frac)
+    e = act.edits[0]
+    assert abs(e["bbox"][1] - (y0 + 100)) < 0.01 and e["src"][1] == y0          # src лишився на місці
+    words = {w[4]: w for w in act.work[0].get_text("words")}
+    assert words["MOVED"][1] > 120 and "old" not in act.work[0].get_text()      # старий текст прибрано
+    assert act.sel_edit == 0                                                     # вибір зберігся
+    act.undo_last()
+    assert abs(act.edits[0]["bbox"][1] - y0) < 0.01
+    act.redo_last()
+    # видалення тексту
+    act.sel_edit = 0
+    act.delete_selected()
+    assert "MOVED" not in act.work[0].get_text() and "Second line stays" in act.work[0].get_text()
+    # повернення оригіналу
+    act.revert_selected()
+    assert len(act.edits) == 0 and "Hello old world" in act.work[0].get_text()
+    # видалення вибраної (ще не виправленої) області
+    _pick(page, "Second")
+    act.delete_selected()
+    assert "Second line stays" not in act.work[0].get_text() and len(act.edits) == 1
+    act.reset_edits()
+    assert "Second line stays" in act.work[0].get_text() and not act.edits
+
+
+def test_preview_object_drag_and_resize(qapp, tmp_path):
+    from PyQt5 import QtCore
+    from modules.workspace.files import probe
+    from modules.workspace.preview import PagePreview
+    pv = PagePreview()
+    pv.resize(500, 450)
+    pv.show()
+    pv.show_file(probe(make_pdf(tmp_path / "p.pdf", 1, "Hi")))
+    qapp.processEvents()
+    pv.set_pick_mode(True)
+    pv.set_objects([(100, 100, 200, 130)], -1)
+    moved, picked = [], []
+    pv.object_moved.connect(lambda i, f: moved.append((i, f)))
+    pv.object_selected.connect(picked.append)
+    view = pv.view
+
+    def move(pos):
+        ev = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(pos), QtCore.Qt.NoButton,
+                               QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        QtWidgets.QApplication.sendEvent(view, ev)
+
+    pr = view._pix_rect()
+    r = view.objects[0]
+    c = QtCore.QPoint(int(pr.x() + (r.left() + r.width() / 2) * pr.width()),
+                      int(pr.y() + (r.top() + r.height() / 2) * pr.height()))
+    QtTest.QTest.mousePress(view, QtCore.Qt.LeftButton, pos=c)
+    move(c + QtCore.QPoint(40, 30))
+    QtTest.QTest.mouseRelease(view, QtCore.Qt.LeftButton, pos=c + QtCore.QPoint(40, 30))
+    assert picked == [0] and len(moved) == 1
+    l, t, rr, b = moved[0][1]
+    assert abs((rr - l) - r.width()) < 1e-6 and l > r.left() and t > r.top()      # зсув без зміни розміру
+    # зміна розміру за правий нижній маркер (об'єкт уже вибраний)
+    r2 = view.objects[0]
+    corner = QtCore.QPoint(int(pr.x() + r2.right() * pr.width()), int(pr.y() + r2.bottom() * pr.height()))
+    QtTest.QTest.mousePress(view, QtCore.Qt.LeftButton, pos=corner)
+    move(corner + QtCore.QPoint(20, 20))
+    QtTest.QTest.mouseRelease(view, QtCore.Qt.LeftButton, pos=corner + QtCore.QPoint(20, 20))
+    l2, t2, rr2, b2 = moved[1][1]
+    assert rr2 > r2.right() and b2 > r2.bottom() and abs(l2 - r2.left()) < 1e-6
+    # простий клік без руху - лише вибір, без зміни геометрії
+    n = len(moved)
+    QtTest.QTest.mouseClick(view, QtCore.Qt.LeftButton, pos=c + QtCore.QPoint(40, 30))
+    assert len(moved) == n
+    pv.close()

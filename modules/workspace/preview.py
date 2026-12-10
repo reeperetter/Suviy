@@ -33,6 +33,8 @@ class _PageLabel(QtWidgets.QLabel):
     panned = QtCore.pyqtSignal(int, int)        # зсув у пікселях (dx, dy)
     double_clicked = QtCore.pyqtSignal()
     region_clicked = QtCore.pyqtSignal(int)     # індекс вибраної текстової області або -1
+    object_clicked = QtCore.pyqtSignal(int)     # індекс вибраного об'єкта (правки)
+    object_changed = QtCore.pyqtSignal(int, object)   # індекс, нова рамка (частки сторінки: l, t, r, b)
     HANDLE = 8
 
     def __init__(self, parent=None):
@@ -47,7 +49,12 @@ class _PageLabel(QtWidgets.QLabel):
         self._hover = -1
         self._press_pos = None
         self._moved = 0
+        self.objects = []        # QRectF у частках: об'єкти-правки, які можна рухати/змінювати
+        self.obj_sel = -1
+        self._obj_drag = None    # (режим, початкова точка, початкова рамка, індекс)
+        self.obj_live = None     # рамка об'єкта під час перетягування
         self.setMouseTracking(True)
+        self.setFocusPolicy(QtCore.Qt.ClickFocus)
 
     def set_crop_enabled(self, on):
         self.crop_enabled = on
@@ -59,6 +66,57 @@ class _PageLabel(QtWidgets.QLabel):
         if not on:
             self.regions, self.region_sel, self._hover = [], -1, -1
         self.update()
+
+    def set_objects(self, objects, selected=-1):
+        self.objects, self.obj_sel, self.obj_live, self._obj_drag = list(objects), selected, None, None
+        self.update()
+
+    def _obj_px(self, i):
+        f = self.obj_live if (self._obj_drag and self._obj_drag[3] == i and self.obj_live is not None) \
+            else self.objects[i]
+        return self._to_px(f)
+
+    def _obj_hit(self, pos):
+        """(індекс, режим) об'єкта під курсором; режим: 'move' або комбінація l/r/t/b."""
+        h = self.HANDLE
+        order = ([self.obj_sel] if 0 <= self.obj_sel < len(self.objects) else []) + \
+            [i for i in range(len(self.objects) - 1, -1, -1) if i != self.obj_sel]
+        for i in order:
+            fr = self._obj_px(i)
+            if i == self.obj_sel:
+                mode = ""
+                if abs(pos.x() - fr.left()) <= h:
+                    mode += "l"
+                elif abs(pos.x() - fr.right()) <= h:
+                    mode += "r"
+                if abs(pos.y() - fr.top()) <= h:
+                    mode += "t"
+                elif abs(pos.y() - fr.bottom()) <= h:
+                    mode += "b"
+                if mode and fr.adjusted(-h, -h, h, h).contains(pos):
+                    return i, mode
+            if fr.contains(pos):
+                return i, "move"
+        return -1, None
+
+    def _paint_objects(self):
+        p = QtGui.QPainter(self)
+        for i in range(len(self.objects)):
+            fr = self._obj_px(i)
+            if i == self.obj_sel:
+                p.setPen(QtGui.QPen(QtGui.QColor("#d2691e"), 2))
+                p.setBrush(QtGui.QColor(210, 105, 30, 35))
+                p.drawRect(fr)
+                p.setBrush(QtGui.QColor("#d2691e"))
+                h = self.HANDLE
+                for pt in (fr.topLeft(), fr.topRight(), fr.bottomLeft(), fr.bottomRight(),
+                           QtCore.QPointF(fr.center().x(), fr.top()), QtCore.QPointF(fr.center().x(), fr.bottom()),
+                           QtCore.QPointF(fr.left(), fr.center().y()), QtCore.QPointF(fr.right(), fr.center().y())):
+                    p.drawRect(QtCore.QRectF(pt.x() - h / 2, pt.y() - h / 2, h, h))
+            else:
+                p.setPen(QtGui.QPen(QtGui.QColor("#3c9d5d"), 1, QtCore.Qt.DashLine))
+                p.setBrush(QtCore.Qt.NoBrush)
+                p.drawRect(fr)
 
     def set_regions(self, regions, selected=-1):
         self.regions, self.region_sel, self._hover = list(regions), selected, -1
@@ -127,6 +185,8 @@ class _PageLabel(QtWidgets.QLabel):
         super().paintEvent(event)
         if self.pick_enabled and self.regions:
             self._paint_regions()
+        if self.pick_enabled and self.objects:
+            self._paint_objects()
         if not (self.crop_enabled and self.frame is not None):
             return
         p = QtGui.QPainter(self)
@@ -178,6 +238,19 @@ class _PageLabel(QtWidgets.QLabel):
         e.accept()  # права кнопка призначена для пересування, меню не потрібне
 
     def mousePressEvent(self, e):
+        if self.pick_enabled and e.button() == QtCore.Qt.LeftButton and self.objects \
+                and not self._pix_rect().isEmpty():
+            idx, mode = self._obj_hit(QtCore.QPointF(e.pos()))
+            if idx >= 0:
+                self.setFocus()
+                if idx != self.obj_sel:
+                    self.obj_sel = idx
+                    self.object_clicked.emit(idx)
+                self._obj_drag = (mode, self._to_frac(QtCore.QPointF(e.pos())), QtCore.QRectF(self.objects[idx]), idx)
+                self._press_pos, self._moved = e.pos(), 0
+                self.obj_live = None
+                self.update()
+                return
         if self._wants_pan(e) and not self._pix_rect().isEmpty():
             self._pan_last = e.globalPos()
             self._press_pos, self._moved = e.pos(), 0
@@ -195,12 +268,46 @@ class _PageLabel(QtWidgets.QLabel):
             self._drag = (mode, self._to_frac(pos), QtCore.QRectF(self.frame))
 
     def mouseMoveEvent(self, e):
+        if self._obj_drag is not None:
+            mode, start, orig, _idx = self._obj_drag
+            cur = self._to_frac(QtCore.QPointF(e.pos()))
+            self._moved = abs(e.pos().x() - self._press_pos.x()) + abs(e.pos().y() - self._press_pos.y())
+            if mode == "move":
+                dx, dy = cur.x() - start.x(), cur.y() - start.y()
+                dx = min(max(dx, -orig.left()), 1 - orig.right())
+                dy = min(max(dy, -orig.top()), 1 - orig.bottom())
+                self.obj_live = orig.translated(dx, dy)
+            else:
+                rr = QtCore.QRectF(orig)
+                if "l" in mode:
+                    rr.setLeft(cur.x())
+                if "r" in mode:
+                    rr.setRight(cur.x())
+                if "t" in mode:
+                    rr.setTop(cur.y())
+                if "b" in mode:
+                    rr.setBottom(cur.y())
+                self.obj_live = rr.normalized()
+            self.update()
+            return
         if self._pan_last is not None:
             d = e.globalPos() - self._pan_last
             self._pan_last = e.globalPos()
             self._moved += abs(d.x()) + abs(d.y())
             self.panned.emit(d.x(), d.y())
             return
+        if self.pick_enabled and self.objects:
+            idx, mode = self._obj_hit(QtCore.QPointF(e.pos()))
+            if idx >= 0:
+                self.setCursor({"move": QtCore.Qt.SizeAllCursor, "lt": QtCore.Qt.SizeFDiagCursor,
+                                "rb": QtCore.Qt.SizeFDiagCursor, "rt": QtCore.Qt.SizeBDiagCursor,
+                                "lb": QtCore.Qt.SizeBDiagCursor, "l": QtCore.Qt.SizeHorCursor,
+                                "r": QtCore.Qt.SizeHorCursor, "t": QtCore.Qt.SizeVerCursor,
+                                "b": QtCore.Qt.SizeVerCursor}.get(mode, QtCore.Qt.SizeAllCursor))
+                if self._hover != -1:
+                    self._hover = -1
+                    self.update()
+                return
         if self.pick_enabled:
             h = self._region_at(e.pos())
             if h != self._hover:
@@ -241,6 +348,14 @@ class _PageLabel(QtWidgets.QLabel):
         self.update()
 
     def mouseReleaseEvent(self, e):
+        if self._obj_drag is not None and e.button() == QtCore.Qt.LeftButton:
+            idx, live, moved = self._obj_drag[3], self.obj_live, self._moved
+            self._obj_drag, self.obj_live = None, None
+            if live is not None and moved >= 4 and live.width() > 0.004 and live.height() > 0.004:
+                self.objects[idx] = live
+                self.object_changed.emit(idx, (live.left(), live.top(), live.right(), live.bottom()))
+            self.update()
+            return
         if self._pan_last is not None:
             self._pan_last = None
             self.setCursor(QtCore.Qt.CrossCursor if self.crop_enabled else QtCore.Qt.OpenHandCursor)
@@ -271,6 +386,8 @@ class _Scroll(QtWidgets.QScrollArea):
 class PagePreview(QtWidgets.QWidget):
     page_changed = QtCore.pyqtSignal(int)
     region_picked = QtCore.pyqtSignal(int)
+    object_selected = QtCore.pyqtSignal(int)
+    object_moved = QtCore.pyqtSignal(int, object)
     MIN_SCALE, MAX_SCALE = 0.1, 8.0
     MAX_PIXELS = 16_000_000          # обмеження пам'яті при великому збільшенні
     PDF_UNIT = 96 / 72               # «100%» = розмір на екрані при 96 dpi
@@ -298,6 +415,8 @@ class PagePreview(QtWidgets.QWidget):
         self.view.panned.connect(self._pan)
         self.view.double_clicked.connect(self.toggle_fit)
         self.view.region_clicked.connect(self.region_picked.emit)
+        self.view.object_clicked.connect(self.object_selected.emit)
+        self.view.object_changed.connect(self.object_moved.emit)
         self._ext_doc = False        # документ належить дії (не закривати тут)
         self.scroll = _Scroll()
         self.scroll.setWidgetResizable(False)
@@ -438,6 +557,25 @@ class PagePreview(QtWidgets.QWidget):
         self.view.set_regions([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h,
                                              (x1 - x0) / w, (y1 - y0) / h)
                                for (x0, y0, x1, y1) in rects], selected)
+
+    def set_objects(self, rects, selected=-1):
+        """rects - прямокутники об'єктів-правок у координатах поточної (повернутої) сторінки."""
+        if self._doc is None or not len(self._doc):
+            return self.view.set_objects([], -1)
+        r = self._doc[self.page].rect
+        w, h = max(r.width, 1e-6), max(r.height, 1e-6)
+        self.view.set_objects([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
+                               for (x0, y0, x1, y1) in rects], selected)
+
+    def frac_to_page(self, frac):
+        """Частки перегляду (l, t, r, b) -> координати поточної (повернутої) сторінки."""
+        r = self._doc[self.page].rect
+        l, t, rr, b = frac
+        return (r.x0 + l * r.width, r.y0 + t * r.height, r.x0 + rr * r.width, r.y0 + b * r.height)
+
+    def select_object(self, index):
+        self.view.obj_sel = index
+        self.view.update()
 
     def select_region(self, index):
         self.view.region_sel = index

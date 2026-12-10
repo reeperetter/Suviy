@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 import pymupdf
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.crashlog import logger
 from modules.common.outputs import resolve_output_path
@@ -24,6 +24,7 @@ from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
 from modules.workspace import ops, printing
+from modules.workspace.editor_model import EditSession
 from ui_icons import set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
@@ -804,21 +805,30 @@ class TranslateAction(Action):
 
 class EditTextAction(Action):
     id = "edit"
-    title = "Редагувати текст"
+    title = "Редактор PDF"
     group = "Текст"
     icon = "edit"
     hint = ("Клацніть на текст у перегляді, виправте його праворуч і натисніть «Застосувати» - "
-            "правка одразу видна. «Виконати» збереже новий PDF. Шрифт підбирається найближчий "
-            "до оригіналу (вбудований у файл шрифт повторно використати не вдається).")
+            "правка одразу видна. Виправлений текст можна перетягувати й змінювати йому розмір "
+            "рамкою; Ctrl+Z / Ctrl+Y - скасувати й повторити. «Виконати» збереже новий PDF. "
+            "Шрифт підбирається найближчий до оригіналу.")
     suffix = "_ред"
 
     def __init__(self):
         self.preview = None
         self.src = None
         self.work = None
-        self.edits = []
+        self.session = EditSession()
         self.regions = []
         self.sel = -1
+        self.sel_edit = -1        # індекс вибраної правки (об'єкта) у session.edits
+        self.obj_map = []         # індекси правок поточної сторінки в порядку рамок на перегляді
+        self._keep_object = False  # під час перебудови зберігати вибраний об'єкт
+        self._shortcuts = []
+
+    @property
+    def edits(self):
+        return self.session.edits
 
     def accepts(self, files):
         reason = _only_pdf(files)
@@ -833,18 +843,35 @@ class EditTextAction(Action):
         self.preview = preview
         preview.set_pick_mode(True)
         preview.region_picked.connect(self._picked)
+        preview.object_selected.connect(self._object_selected)
+        preview.object_moved.connect(self._object_moved)
         preview.page_changed.connect(self._reload_regions)
+        self._shortcuts = []
+        for seq, slot in (("Ctrl+Z", self.undo_last), ("Ctrl+Y", self.redo_last),
+                          ("Ctrl+Shift+Z", self.redo_last), ("Delete", self.delete_selected)):
+            sc = QtWidgets.QShortcut(QtGui.QKeySequence(seq), preview)
+            sc.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(slot)
+            self._shortcuts.append(sc)
 
     def detach_preview(self, preview):
         try:
             preview.region_picked.disconnect(self._picked)
+            preview.object_selected.disconnect(self._object_selected)
+            preview.object_moved.disconnect(self._object_moved)
             preview.page_changed.disconnect(self._reload_regions)
         except TypeError:
             pass
+        for sc in self._shortcuts:
+            sc.setEnabled(False)
+            sc.deleteLater()
+        self._shortcuts = []
         preview.set_pick_mode(False)
+        preview.set_objects([], -1)
         preview.use_document(None)
         self._close_work()
-        self.src, self.edits, self.regions, self.sel = None, [], [], -1
+        self.src, self.session, self.regions, self.sel, self.sel_edit = None, EditSession(), [], -1, -1
+        self.obj_map = []
         self.preview = None
 
     def _close_work(self):
@@ -860,7 +887,8 @@ class EditTextAction(Action):
         path = wf.path if wf is not None and wf.is_pdf and not wf.error else None
         if path == self.src:
             return
-        self.edits = []
+        self.session = EditSession()
+        self.sel_edit = -1
         self.src = path
         old = self.work
         self.work = None
@@ -922,17 +950,36 @@ class EditTextAction(Action):
         set_icon(self.btn_apply, "check")
         self.btn_apply.setEnabled(False)
         self.btn_apply.clicked.connect(self.apply_edit)
-        self.btn_undo = QtWidgets.QPushButton("Відмінити")
+        self.btn_delete = QtWidgets.QPushButton("Видалити текст")
+        self.btn_delete.setObjectName("BtnDanger")
+        set_icon(self.btn_delete, "trash")
+        self.btn_delete.setToolTip("Прибрати вибраний текст зі сторінки (Delete)")
+        self.btn_delete.clicked.connect(self.delete_selected)
+        self.btn_undo = QtWidgets.QPushButton("Скасувати")
         self.btn_undo.setObjectName("BtnSecondary")
         set_icon(self.btn_undo, "undo")
+        self.btn_undo.setToolTip("Скасувати останню дію (Ctrl+Z)")
         self.btn_undo.clicked.connect(self.undo_last)
-        self.btn_reset = QtWidgets.QPushButton("Скинути")
+        self.btn_redo = QtWidgets.QPushButton("Повторити")
+        self.btn_redo.setObjectName("BtnSecondary")
+        set_icon(self.btn_redo, "redo")
+        self.btn_redo.setToolTip("Повторити скасовану дію (Ctrl+Y)")
+        self.btn_redo.clicked.connect(self.redo_last)
+        self.btn_revert = QtWidgets.QPushButton("Повернути оригінал")
+        self.btn_revert.setObjectName("BtnSecondary")
+        self.btn_revert.setToolTip("Прибрати правку вибраного об'єкта: на сторінці знову старий текст")
+        self.btn_revert.clicked.connect(self.revert_selected)
+        self.btn_reset = QtWidgets.QPushButton("Скинути все")
         self.btn_reset.setObjectName("BtnDanger")
         set_icon(self.btn_reset, "clear")
         self.btn_reset.clicked.connect(self.reset_edits)
-        for b in (self.btn_apply, self.btn_undo, self.btn_reset):
+        for b in (self.btn_apply, self.btn_delete):
             brow.addWidget(b)
         lay.addLayout(brow)
+        brow2 = QtWidgets.QHBoxLayout()
+        for b in (self.btn_undo, self.btn_redo, self.btn_revert, self.btn_reset):
+            brow2.addWidget(b)
+        lay.addLayout(brow2)
         self.status = QtWidgets.QLabel("")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -943,18 +990,39 @@ class EditTextAction(Action):
         if not hasattr(self, "btn_undo"):
             return
         n = len(self.edits)
-        self.btn_undo.setEnabled(n > 0)
+        self.btn_undo.setEnabled(self.session.can_undo)
+        self.btn_redo.setEnabled(self.session.can_redo)
         self.btn_reset.setEnabled(n > 0)
+        self.btn_revert.setEnabled(self.sel_edit >= 0)
+        self.btn_delete.setEnabled(self.sel_edit >= 0 or (0 <= self.sel < len(self.regions)))
         self.status.setText(f"Правок: {n}" if n else "Правок поки немає.")
 
     # --- області тексту ------------------------------------------------------
     def _page_no(self):
         return self.preview.page if self.preview is not None else 0
 
+    def _sync_objects(self, selected_edit=-1):
+        """Рамки правок поточної сторінки на перегляді (щоб їх можна було рухати)."""
+        self.sel_edit = -1
+        self.obj_map = []
+        if self.work is None or self.preview is None or not len(self.work):
+            return
+        pno = min(self._page_no(), len(self.work) - 1)
+        rot = self.work[pno].rotation_matrix
+        rects = []
+        for i, e in self.session.on_page(pno):
+            self.obj_map.append(i)
+            rects.append(tuple(pymupdf.Rect(e["bbox"]) * rot))
+        sel = self.obj_map.index(selected_edit) if selected_edit in self.obj_map else -1
+        self.sel_edit = selected_edit if sel >= 0 else -1
+        self.preview.set_objects(rects, sel)
+
     def _reload_regions(self, *_):
+        keep = self.sel_edit
         self.sel = -1
         self._set_editor(None)
         self.regions = []
+        self._sync_objects(keep if self._keep_object else -1)
         if self.work is None or self.preview is None or not len(self.work):
             return
         page = self.work[min(self._page_no(), len(self.work) - 1)]
@@ -962,6 +1030,9 @@ class EditTextAction(Action):
         rot = page.rotation_matrix
         rects = [tuple(pymupdf.Rect(r["bbox"]) * rot) for r in self.regions]
         self.preview.set_pick_regions(rects, -1)
+        if self.sel_edit >= 0:
+            self._load_edit(self.session.edits[self.sel_edit])
+        self._after_edits_changed()
         if not self.regions:
             self.info.setText("На цій сторінці немає тексту, який можна редагувати. "
                               "Для скану спершу виконайте «Розпізнати текст».")
@@ -969,14 +1040,65 @@ class EditTextAction(Action):
             self.info.setText("Клацніть на текст у перегляді.")
 
     def _picked(self, idx):
+        self.sel_edit = -1
+        self.preview.select_object(-1)
         if idx < 0 or idx >= len(self.regions):
             self.sel = -1
             self.preview.select_region(-1)
             self._set_editor(None)
+            self._after_edits_changed()
             return
         self.sel = idx
         self.preview.select_region(idx)
         self._set_editor(self.regions[idx])
+        self._after_edits_changed()
+
+    def _object_selected(self, k):
+        """Клацнули на рамку виправленого тексту (k - номер серед рамок сторінки)."""
+        if not (0 <= k < len(self.obj_map)):
+            return
+        self.sel = -1
+        self.preview.select_region(-1)
+        self.sel_edit = self.obj_map[k]
+        self._load_edit(self.session.edits[self.sel_edit])
+        self._after_edits_changed()
+
+    def _object_moved(self, k, frac):
+        """Об'єкт перетягнули або змінили йому розмір."""
+        if not (0 <= k < len(self.obj_map)) or self.work is None:
+            return
+        idx = self.obj_map[k]
+        pno = min(self._page_no(), len(self.work) - 1)
+        view = pymupdf.Rect(self.preview.frac_to_page(frac))
+        bbox = tuple(view * self.work[pno].derotation_matrix)
+        before = self.session.snapshot()
+        self.session.set_geometry(idx, bbox)
+        self._commit_or_rollback(before, idx)
+
+    def _commit_or_rollback(self, before, keep_edit=-1):
+        """Перебудовує документ; якщо не вдалося - повертає попередній стан правок."""
+        if self._rebuild(keep_edit):
+            return True
+        self.session.restore(before)
+        self.session.discard_last_history()
+        self._rebuild(keep_edit)
+        return False
+
+    def _load_edit(self, e):
+        """Показує параметри вибраної правки в панелі."""
+        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.bold, self.italic,
+                    self.align, self.btn_apply):
+            wdg.setEnabled(True)
+        self.text_edit.setPlainText(e["text"])
+        self.size_spin.setValue(round(e["size"] * 2) / 2)
+        i = self.font_combo.findData(e.get("family", "sans"))
+        self.font_combo.setCurrentIndex(max(i, 0))
+        self.bold.setChecked(bool(e.get("bold")))
+        self.italic.setChecked(bool(e.get("italic")))
+        j = self.align.findData(e.get("align", 0))
+        self.align.setCurrentIndex(max(j, 0))
+        self.info.setText("Виправлений текст: перетягніть рамку, щоб перемістити, потягніть за "
+                          "маркери - щоб змінити розмір; або змініть текст і натисніть «Застосувати».")
 
     def _set_editor(self, reg):
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.bold, self.italic,
@@ -1014,44 +1136,76 @@ class EditTextAction(Action):
                 "italic": self.italic.isChecked(), "color": reg["color"], "align": self.align.currentData(),
                 "rotate": reg["rotate"]}
 
+    def _edit_from_panel(self, base):
+        """Правка з параметрів панелі; base - dict із bbox/color/rotate (область або правка)."""
+        fam = self.font_combo.currentData()
+        if fam == "auto":
+            fam = ops.guess_font(base.get("font", ""), base.get("flags", 0))[0]
+        return {"page": self._page_no(), "bbox": base["bbox"], "src": base.get("src", base["bbox"]),
+                "text": self.text_edit.toPlainText().rstrip(), "size": float(self.size_spin.value()),
+                "family": fam, "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
+                "color": base["color"], "align": self.align.currentData(), "rotate": base["rotate"]}
+
     def apply_edit(self):
-        if self.sel < 0 or self.sel >= len(self.regions) or self.work is None:
+        if self.work is None:
+            return
+        before = self.session.snapshot()
+        if self.sel_edit >= 0:                 # змінюємо вибраний об'єкт
+            idx = self.sel_edit
+            self.session.replace(idx, self._edit_from_panel(self.session.edits[idx]))
+            self._commit_or_rollback(before, idx)
+            return
+        if self.sel < 0 or self.sel >= len(self.regions):
             return
         reg = self.regions[self.sel]
-        new = self._build_edit(reg)
         cx = (reg["bbox"][0] + reg["bbox"][2]) / 2
         cy = (reg["bbox"][1] + reg["bbox"][3]) / 2
-        previous = None
-        for i, e in enumerate(self.edits):
-            if e["page"] == new["page"] and pymupdf.Rect(e["bbox"]).contains(pymupdf.Point(cx, cy)):
-                previous = (i, e)
-                break
-        if previous is not None:          # повторна правка тієї самої області - заміна
-            i, e = previous
-            backup = dict(e)
-            new["bbox"] = e["bbox"]
-            self.edits[i] = new
+        prev = self.session.find_at(self._page_no(), (cx, cy))
+        if prev >= 0:                          # повторна правка тієї самої області - заміна
+            self.session.replace(prev, self._edit_from_panel(self.session.edits[prev]))
+            self._commit_or_rollback(before, prev)
         else:
-            backup = None
-            self.edits.append(new)
-        if not self._rebuild():
-            # правка не вдалася - повертаємо попередній стан
-            if backup is not None:
-                self.edits[previous[0]] = backup
-            else:
-                self.edits.pop()
-            self._rebuild()
+            idx = self.session.add(self._edit_from_panel(reg))
+            self._commit_or_rollback(before, idx)
+
+    def delete_selected(self):
+        """Прибирає вибраний текст зі сторінки (порожня правка)."""
+        if self.work is None:
+            return
+        before = self.session.snapshot()
+        if self.sel_edit >= 0:
+            idx = self.sel_edit
+            e = dict(self.session.edits[idx], text="")
+            self.session.replace(idx, e)
+            self._commit_or_rollback(before, idx)
+        elif 0 <= self.sel < len(self.regions):
+            reg = self.regions[self.sel]
+            e = self._edit_from_panel(reg)
+            e["text"] = ""
+            idx = self.session.add(e)
+            self._commit_or_rollback(before, idx)
+
+    def revert_selected(self):
+        """Скасовує правку вибраного об'єкта: на сторінці знову оригінальний текст."""
+        if self.sel_edit < 0 or self.work is None:
+            return
+        before = self.session.snapshot()
+        self.session.remove(self.sel_edit)
+        self._commit_or_rollback(before)
 
     def undo_last(self):
-        if self.edits:
-            self.edits.pop()
+        if self.session.undo():
+            self._rebuild()
+
+    def redo_last(self):
+        if self.session.redo():
             self._rebuild()
 
     def reset_edits(self):
-        self.edits = []
+        self.session.clear()
         self._rebuild()
 
-    def _rebuild(self):
+    def _rebuild(self, keep_edit=-1):
         """Заново застосовує всі правки до оригіналу й показує результат у перегляді."""
         if not self.src:
             return False
@@ -1063,7 +1217,12 @@ class EditTextAction(Action):
             return False
         old = self.work
         self.work = doc
-        self.preview.use_document(doc)      # сам викличе _reload_regions через page_changed
+        self.sel_edit = keep_edit
+        self._keep_object = keep_edit >= 0
+        try:
+            self.preview.use_document(doc)      # сам викличе _reload_regions через page_changed
+        finally:
+            self._keep_object = False
         if old is not None:
             old.close()
         self._after_edits_changed()

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 import pymupdf
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from modules.common.crashlog import logger
 from modules.common.outputs import resolve_output_path
@@ -23,7 +23,7 @@ from modules.pdf_split.split_core import (
 from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
-from modules.workspace import ops
+from modules.workspace import ops, printing
 from ui_icons import set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
@@ -1084,8 +1084,99 @@ class EditTextAction(Action):
         return [out]
 
 
+class PrintAction(Action):
+    id = "print"
+    title = "Друк"
+    group = "Вивід"
+    icon = "print"
+    hint = ("Друкує вибрані PDF і зображення одним завданням на вибраному принтері "
+            "(кількість копій, двосторонній друк і якість - у вікні друку).")
+
+    def __init__(self):
+        self.files = []
+        self.printed = 0
+
+    def accepts(self, files):
+        if not files:
+            return "Немає файлів"
+        if any(f.kind not in (KIND_PDF, KIND_IMAGE) for f in files):
+            return "Друкувати можна PDF і зображення"
+        if any(f.error for f in files):
+            return "Є файли з помилкою (пароль або пошкодження)"
+        return None
+
+    def refresh(self, files):
+        self.files = list(files)
+
+    def build_options(self, parent):
+        w = QtWidgets.QWidget(parent)
+        lay = QtWidgets.QFormLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.scale = QtWidgets.QComboBox()
+        self.scale.addItem("Вмістити в аркуш", printing.FIT)
+        self.scale.addItem("Реальний розмір", printing.ACTUAL)
+        self.rotate = QtWidgets.QCheckBox("Повертати сторінку під орієнтацію аркуша")
+        self.rotate.setChecked(True)
+        self.range = QtWidgets.QLineEdit()
+        self.range.setPlaceholderText("порожньо - усі; приклад: 1-3, 5")
+        lay.addRow("Масштаб:", self.scale)
+        lay.addRow("", self.rotate)
+        lay.addRow("Сторінки PDF:", self.range)
+        return w
+
+    def options(self):
+        return {"mode": self.scale.currentData(), "rotate": self.rotate.isChecked(),
+                "range": self.range.text().strip()}
+
+    # у тестах підміняються: створення принтера й діалог його вибору
+    def _make_printer(self):
+        from PyQt5 import QtPrintSupport
+        return QtPrintSupport.QPrinter(QtPrintSupport.QPrinter.HighResolution)
+
+    def _ask_printer(self, printer, parent):
+        from PyQt5 import QtPrintSupport
+        return QtPrintSupport.QPrintDialog(printer, parent).exec_() == QtWidgets.QDialog.Accepted
+
+    def prepare(self, parent, options):
+        self.printed = 0
+        try:
+            for f in self.files:
+                if f.is_pdf:
+                    printing.page_numbers(options["range"], f.pages)
+        except RuntimeError as e:
+            QtWidgets.QMessageBox.warning(parent, self.title, f"{e}")
+            return False
+        printer = self._make_printer()
+        if not self._ask_printer(printer, parent):
+            return False
+        dlg = QtWidgets.QProgressDialog("Друк…", "Скасувати", 0, 0, parent)
+        dlg.setWindowTitle(self.title)
+        dlg.setMinimumDuration(0)
+        dlg.setWindowModality(QtCore.Qt.WindowModal)
+
+        def progress(done, total):
+            dlg.setMaximum(total)
+            dlg.setValue(done)
+            QtWidgets.QApplication.processEvents()
+        try:
+            self.printed = printing.print_files(
+                printer, [f.path for f in self.files], options["range"], options["mode"],
+                options["rotate"], progress, dlg.wasCanceled)
+        except Exception as e:
+            logger.exception("Друк")
+            QtWidgets.QMessageBox.warning(parent, self.title, f"Не вдалося надрукувати: {e}")
+            return False
+        finally:
+            dlg.close()
+        return True
+
+    def run(self, ctx):
+        ctx.log(f"Надруковано сторінок: {self.printed}")
+        return []
+
+
 def default_actions():
     # порядок = порядок кнопок у сітці й швидких клавіш Ctrl+1…9 (по три в категорії)
     return [MergeAction(), SplitAction(), RotateAction(),
             CropAction(), CompressAction(), ConvertAction(),
-            EditTextAction(), OcrAction(), TranslateAction()]
+            EditTextAction(), OcrAction(), TranslateAction(), PrintAction()]

@@ -51,6 +51,7 @@ class MainHubWindow(QtWidgets.QMainWindow):
         ("Ctrl+0", "Файли та дії (повернутися з налаштувань)"),
         ("Ctrl+1 … Ctrl+9", "Вибрати дію: обʼєднати, розділити, повернути, обрізати, стиснути, "
                             "конвертувати, редагувати текст, розпізнати, перекласти"),
+        ("Ctrl+P", "Друк вибраних файлів"),
         ("Ctrl+,", "Налаштування"),
         ("Esc", "Назад з налаштувань"),
         ("Ctrl+Q", "Вийти"),
@@ -69,6 +70,7 @@ class MainHubWindow(QtWidgets.QMainWindow):
         add("Ctrl+Q", self.close)
         add("Ctrl+,", lambda: self.go_to_module(1))
         add("Ctrl+0", lambda: self.go_to_module(0))
+        add("Ctrl+P", lambda: self._shortcut_action(9))
         add("Esc", self._escape)
         for i in range(1, 10):
             add(f"Ctrl+{i}", lambda i=i: self._shortcut_action(i - 1))

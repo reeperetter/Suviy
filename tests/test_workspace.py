@@ -1,7 +1,7 @@
 import os
 
 import pymupdf
-from PyQt5 import QtTest
+from PyQt5 import QtCore, QtTest, QtWidgets
 
 from modules.workspace.files import WorkspaceModel
 
@@ -686,3 +686,62 @@ def test_edit_scanned_text_hides_old_text(tmp_path):
         pix = pg.get_pixmap(dpi=72)
         colors = {pix.pixel(x, y) for x in range(0, pix.width, 3) for y in range(0, pix.height, 3)}
         assert len(colors) == 1, f"старий текст досі видно (поворот {rot})"
+
+
+def _pdf_printer(path):
+    from PyQt5 import QtGui, QtPrintSupport
+    pr = QtPrintSupport.QPrinter(QtPrintSupport.QPrinter.HighResolution)
+    pr.setOutputFormat(QtPrintSupport.QPrinter.PdfFormat)
+    pr.setOutputFileName(str(path))
+    pr.setPageSize(QtGui.QPageSize(QtGui.QPageSize.A4))
+    return pr
+
+
+def test_print_files_range_and_orientation(qapp, tmp_path):
+    from modules.workspace import printing
+    src = make_pdf(tmp_path / "a.pdf", 4)
+    out = tmp_path / "out.pdf"
+    n = printing.print_files(_pdf_printer(out), [src], "2-3")
+    assert n == 2
+    with pymupdf.open(out) as d:
+        assert len(d) == 2 and d[0].rect.width < d[0].rect.height      # A4 книжна
+    land = pymupdf.open()
+    land.new_page(width=800, height=500).insert_text((50, 100), "wide", fontsize=30)
+    land.save(tmp_path / "land.pdf")
+    rect = printing.target_rect((800, 500), QtCore.QRectF(0, 0, 600, 800), 72, printing.FIT, rotated=True)
+    assert rect.width() <= 600 + 1e-6 and rect.height() <= 800 + 1e-6      # повернута сторінка вміщується
+    assert printing.print_files(_pdf_printer(tmp_path / "o2.pdf"), [str(tmp_path / "land.pdf")]) == 1
+    assert printing.print_files(_pdf_printer(tmp_path / "o3.pdf"), [src], cancelled=lambda: True) == 0
+
+
+def test_print_action_flow(qapp, tmp_path, monkeypatch):
+    from modules.workspace.actions import PrintAction
+    from modules.workspace.files import probe
+    wf = probe(make_pdf(tmp_path / "a.pdf", 3))
+    act = PrintAction()
+    assert act.accepts([wf]) is None and act.accepts([]) is not None
+    holder = act.build_options(None)                       # тримаємо віджет, інакше Qt його знищить
+    assert holder is not None
+    act.refresh([wf])
+    out = tmp_path / "printed.pdf"
+    monkeypatch.setattr(act, "_make_printer", lambda: _pdf_printer(out))
+    monkeypatch.setattr(act, "_ask_printer", lambda pr, parent: True)
+    act.range.setText("1-2")
+    assert act.prepare(None, act.options()) and act.printed == 2
+    with pymupdf.open(out) as d:
+        assert len(d) == 2
+    shown = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a[2])))
+    act.range.setText("9")                                   # поза межами документа
+    assert act.prepare(None, act.options()) is False and shown
+    monkeypatch.setattr(act, "_ask_printer", lambda pr, parent: False)   # користувач натиснув «Скасувати»
+    act.range.setText("")
+    assert act.prepare(None, act.options()) is False and act.printed == 0
+
+
+def test_print_action_in_workspace_and_shortcut(qapp, tmp_path):
+    from hub_window import MainHubWindow
+    w = MainHubWindow()
+    pg = w.workspace_page
+    assert [a.id for a in pg.actions][-1] == "print" and "print" in pg.action_buttons
+    assert "Ctrl+P" in w.shortcuts

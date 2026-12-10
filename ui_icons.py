@@ -208,6 +208,14 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtG
             p.drawLine(QtCore.QPointF(16 + 9 * math.cos(ang), 16 + 9 * math.sin(ang)),
                        QtCore.QPointF(16 + 13 * math.cos(ang), 16 + 13 * math.sin(ang)))
 
+    elif icon_type == "print":
+        # Принтер: лоток із папером, корпус, аркуш на виході
+        p.drawRect(10, 4, 12, 7)
+        p.drawRoundedRect(4, 11, 24, 10, 2, 2)
+        p.drawRect(10, 18, 12, 10)
+        p.drawLine(13, 22, 19, 22)
+        p.drawLine(13, 25, 19, 25)
+
     elif icon_type == "edit":
         # Олівець
         path = QtGui.QPainterPath()

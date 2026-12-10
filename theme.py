@@ -98,6 +98,7 @@ CATEGORY_COLORS = {
     "pages": "#3A6EA5",    # сторінки: об'єднати, розділити, повернути
     "format": "#2F8089",   # вигляд і формат: обрізати, стиснути, конвертувати
     "text": "#7B4B94",     # текст: редагувати, розпізнати, перекласти
+    "output": "#B0652A",   # вивід: друк
 }
 
 
@@ -326,6 +327,13 @@ STYLESHEET = f"""
         color: {COLORS['text_on_accent']};
     }}
     QLabel#GroupCaption[cat="text"] {{ color: {CATEGORY_COLORS['text']}; }}
+    QPushButton#ActionBtn[cat="output"] {{ border-left-color: {CATEGORY_COLORS['output']}; }}
+    QPushButton#ActionBtn[cat="output"]:checked {{
+        background-color: {CATEGORY_COLORS['output']};
+        border-color: {CATEGORY_COLORS['output']};
+        color: {COLORS['text_on_accent']};
+    }}
+    QLabel#GroupCaption[cat="output"] {{ color: {CATEGORY_COLORS['output']}; }}
 
     /* ---- Поля вводу / списки / таблиці ---- */
     QListWidget, QGraphicsView, QLineEdit, QComboBox, QTextEdit,

@@ -18,7 +18,7 @@ from modules.workspace.preview import PagePreview
 from theme import COLORS
 from ui_icons import action_icon, create_vector_icon, set_icon
 
-GROUP_CATS = {"Сторінки": "pages", "Вигляд і формат": "format", "Текст": "text"}
+GROUP_CATS = {"Сторінки": "pages", "Вигляд і формат": "format", "Текст": "text", "Вивід": "output"}
 DARK_ICON = "#FFFFFF"   # іконки на кнопках із темним тлом
 
 FILTER = "Підтримувані файли (" + " ".join("*" + e for e in sorted(ALL_EXT)) + ");;Усі файли (*)"
@@ -214,6 +214,8 @@ class WorkspacePage(QtWidgets.QWidget):
                 i = index[a.id]
                 if i < 9:
                     b.setToolTip(f"{a.title} (Ctrl+{i + 1})")
+                elif a.id == "print":
+                    b.setToolTip(f"{a.title} (Ctrl+P)")
                 self.action_group.addButton(b)
                 self.action_buttons[a.id] = b
                 b.clicked.connect(lambda _=False, act=a: self._select_action(act))

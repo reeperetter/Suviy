@@ -4,6 +4,7 @@ import re
 import pymupdf
 
 from modules.pdf_convert.converters import FONT_PATH
+from modules.workspace import fonts
 from modules.pdf_translator.pdf_layout import cover_rect, sample_bg_color
 
 
@@ -83,6 +84,15 @@ def guess_font(font_name, flags):
 def font_kwargs(family, bold, italic, text):
     """Параметри шрифту для insert_textbox + режим жирного. Якщо текст не вкладається
     в базові шрифти PDF (кирилиця тощо) або обрано DejaVu - вбудовуємо DejaVu Sans."""
+    if family.startswith(fonts.SYS_PREFIX):
+        res = fonts.resolve(family, bool(bold), bool(italic))
+        if res and fonts.has_glyphs(res[0], text):
+            path, (has_b, has_i) = res
+            kw = {"fontname": fonts.pdf_fontname(path), "fontfile": path}
+            if bold and not has_b:
+                kw.update(render_mode=2, border_width=0.025)
+            return kw
+        family = "dejavu"                 # родини немає або в ній немає потрібних символів
     if family == "dejavu" or not _latin1_ok(text):
         if not FONT_PATH:
             raise RuntimeError("Не знайдено шрифт DejaVuSans.ttf для тексту з не-латинськими символами.")
@@ -198,6 +208,36 @@ def _insert_fitted(page, rect, text, size, kw, color, align, rotate, others=(), 
     return fs
 
 
+def _insert_growing(page, rect, text, size, kw, color, align, rotate):
+    """Новий текстовий блок: кегль не змінюється, текст переноситься за шириною рамки,
+    а якщо не вміщується - рамка росте вздовж напрямку тексту (до краю сторінки)."""
+    box = pymupdf.Rect(rect)
+    step = size * 1.3
+    lim = page.rect * page.derotation_matrix
+    for _ in range(400):
+        if page.insert_textbox(box, text, fontsize=size, color=color, align=align, rotate=rotate, **kw) >= 0:
+            return tuple(box)
+        if rotate == 0:
+            box.y1 += step
+            if box.y1 > lim.y1:
+                break
+        elif rotate == 180:
+            box.y0 -= step
+            if box.y0 < lim.y0:
+                break
+        elif rotate == 90:
+            box.x1 += step
+            if box.x1 > lim.x1:
+                break
+        else:
+            box.x0 -= step
+            if box.x0 < lim.x0:
+                break
+    page.insert_text(pymupdf.Point(rect.x0, rect.y0 + size), text.split("\n")[0], fontsize=size,
+                     color=color, rotate=rotate, **{k: v for k, v in kw.items() if k in ("fontname", "fontfile")})
+    return tuple(rect)
+
+
 def _has_hidden_text(page, rect):
     """Чи є в області невидимий текст (шар розпізнавання над скан-зображенням)."""
     try:
@@ -271,8 +311,11 @@ def apply_text_edit(page, edit):
         box.x1 += extra
     else:
         box.x0 -= extra
-    _insert_fitted(page, box, text, size, kw, tuple(edit.get("color", (0, 0, 0))),
-                   edit.get("align", 0), rotate, others)
+    color = tuple(edit.get("color", (0, 0, 0)))
+    if src is None:                       # новий текстовий блок: кегль незмінний, рамка росте
+        _insert_growing(page, rect, text, size, kw, color, edit.get("align", 0), rotate)
+        return
+    _insert_fitted(page, box, text, size, kw, color, edit.get("align", 0), rotate, others)
 
 
 def apply_text_edits(doc, edits):

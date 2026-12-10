@@ -23,7 +23,7 @@ from modules.pdf_split.split_core import (
 from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
-from modules.workspace import ops, printing
+from modules.workspace import fonts, ops, printing
 from modules.workspace.editor_model import EditSession
 from ui_icons import set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
@@ -845,6 +845,7 @@ class EditTextAction(Action):
         preview.region_picked.connect(self._picked)
         preview.object_selected.connect(self._object_selected)
         preview.object_moved.connect(self._object_moved)
+        preview.place_requested.connect(self._place_text)
         preview.page_changed.connect(self._reload_regions)
         self._shortcuts = []
         for seq, slot in (("Ctrl+Z", self.undo_last), ("Ctrl+Y", self.redo_last),
@@ -859,9 +860,11 @@ class EditTextAction(Action):
             preview.region_picked.disconnect(self._picked)
             preview.object_selected.disconnect(self._object_selected)
             preview.object_moved.disconnect(self._object_moved)
+            preview.place_requested.disconnect(self._place_text)
             preview.page_changed.disconnect(self._reload_regions)
         except TypeError:
             pass
+        preview.set_place_mode(False)
         for sc in self._shortcuts:
             sc.setEnabled(False)
             sc.deleteLater()
@@ -925,8 +928,15 @@ class EditTextAction(Action):
         lay.addWidget(self.text_edit)
         frow = QtWidgets.QHBoxLayout()
         self.font_combo = QtWidgets.QComboBox()
-        for key, label in ops.FONT_CHOICES:
-            self.font_combo.addItem(label, key)
+        self._fill_fonts()
+        self.font_combo.activated.connect(self._font_activated)
+        self.color = (0.0, 0.0, 0.0)
+        self.color_btn = QtWidgets.QPushButton("")
+        self.color_btn.setObjectName("BtnSecondary")
+        self.color_btn.setFixedWidth(40)
+        self.color_btn.setToolTip("Колір тексту")
+        self.color_btn.clicked.connect(self._pick_color)
+        self._paint_color()
         self.size_spin = QtWidgets.QDoubleSpinBox()
         self.size_spin.setRange(4.0, 200.0)
         self.size_spin.setSingleStep(0.5)
@@ -940,10 +950,17 @@ class EditTextAction(Action):
             cb.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(8)
         self.font_combo.setMinimumContentsLength(12)
-        for wdg in (self.font_combo, self.size_spin, self.bold, self.italic, self.align):
+        for wdg in (self.font_combo, self.size_spin, self.color_btn, self.bold, self.italic, self.align):
             frow.addWidget(wdg)
             wdg.setEnabled(False)
         lay.addLayout(frow)
+        self.btn_new = QtWidgets.QPushButton("Додати текст")
+        self.btn_new.setObjectName("BtnSecondary")
+        self.btn_new.setCheckable(True)
+        set_icon(self.btn_new, "add_file", "#3A6EA5")
+        self.btn_new.setToolTip("Клацніть на сторінці, де має бути новий текст")
+        self.btn_new.toggled.connect(self._toggle_place)
+        lay.addWidget(self.btn_new)
         brow = QtWidgets.QHBoxLayout()
         self.btn_apply = QtWidgets.QPushButton("Застосувати")
         self.btn_apply.setObjectName("BtnPrimary")
@@ -985,6 +1002,87 @@ class EditTextAction(Action):
         lay.addWidget(self.status)
         self._after_edits_changed()
         return w
+
+    # --- шрифти, колір, новий текст -------------------------------------------
+    def _fill_fonts(self, select=None):
+        from modules.common.settings import app_settings
+        self._settings = app_settings()
+        reg = fonts.registry(self._settings)
+        fonts.set_active_registry(reg)
+        cb = self.font_combo
+        cb.blockSignals(True)
+        cur = select or cb.currentData() or "auto"
+        cb.clear()
+        for key, label in ops.FONT_CHOICES:
+            cb.addItem(label, key)
+        cb.insertSeparator(cb.count())
+        for fam in sorted(reg, key=str.lower):
+            cb.addItem(fam, fonts.SYS_PREFIX + fam)
+        cb.insertSeparator(cb.count())
+        cb.addItem("Додати шрифт із файлу…", "__add__")
+        cb.setCurrentIndex(max(cb.findData(cur), 0))
+        cb.blockSignals(False)
+        self._font_last = cb.currentIndex()
+
+    def _font_activated(self, i):
+        if self.font_combo.itemData(i) != "__add__":
+            self._font_last = i
+            return
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
+            self.font_combo, "Додати шрифти", "", "Шрифти (*.ttf *.otf);;Усі файли (*)")
+        last = None
+        for p in paths:
+            fam = fonts.remember_user_font(self._settings, p)
+            if fam is None:
+                QtWidgets.QMessageBox.warning(self.font_combo, "Шрифт", f"Файл не схожий на шрифт TrueType/OpenType: {p}")
+            else:
+                last = fam
+        if last:
+            self._fill_fonts(fonts.SYS_PREFIX + last)
+        else:
+            self.font_combo.setCurrentIndex(self._font_last)
+
+    def _pick_color(self):
+        c = QtGui.QColor.fromRgbF(*self.color)
+        c = QtWidgets.QColorDialog.getColor(c, self.color_btn, "Колір тексту")
+        if c.isValid():
+            self.color = (c.redF(), c.greenF(), c.blueF())
+            self._paint_color()
+
+    def _paint_color(self):
+        r, g, b = (round(v * 255) for v in self.color)
+        self.color_btn.setStyleSheet(f"background-color: rgb({r},{g},{b}); border: 1px solid #888;")
+
+    def _toggle_place(self, on):
+        if self.preview is not None:
+            self.preview.set_place_mode(on)
+
+    def _place_text(self, fx, fy):
+        """Клік у режимі «Додати текст»: створює порожній текстовий блок у цій точці."""
+        self.btn_new.setChecked(False)
+        if self.work is None:
+            return
+        pno = min(self._page_no(), len(self.work) - 1)
+        page = self.work[pno]
+        size = float(self.size_spin.value()) if self.size_spin.value() >= 4 else 14.0
+        r = page.rect
+        x, y = r.x0 + fx * r.width, r.y0 + fy * r.height
+        w = min(240.0, r.width * 0.5)
+        view = pymupdf.Rect(x, y, min(x + w, r.x1 - 4), y + size * 1.6) & r
+        if view.is_empty or view.width < 10:
+            view = pymupdf.Rect(max(r.x0, r.x1 - 14 - w), y, r.x1 - 4, y + size * 1.6)
+        fam = self.font_combo.currentData()
+        if fam in ("auto", "__add__", None):
+            fam = "sans"
+        e = {"page": pno, "bbox": tuple(view * page.derotation_matrix), "src": None, "text": "Новий текст",
+             "size": size, "family": fam, "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
+             "color": tuple(self.color), "align": self.align.currentData() or 0, "rotate": page.rotation % 360}
+        before = self.session.snapshot()
+        idx = self.session.add(e)
+        if self._commit_or_rollback(before, idx):
+            self._object_selected(self.obj_map.index(idx)) if idx in self.obj_map else None
+            self.text_edit.setFocus()
+            self.text_edit.selectAll()
 
     def _after_edits_changed(self):
         if not hasattr(self, "btn_undo"):
@@ -1086,9 +1184,11 @@ class EditTextAction(Action):
 
     def _load_edit(self, e):
         """Показує параметри вибраної правки в панелі."""
-        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.bold, self.italic,
-                    self.align, self.btn_apply):
+        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
+                    self.italic, self.align, self.btn_apply):
             wdg.setEnabled(True)
+        self.color = tuple(e.get("color", (0, 0, 0)))
+        self._paint_color()
         self.text_edit.setPlainText(e["text"])
         self.size_spin.setValue(round(e["size"] * 2) / 2)
         i = self.font_combo.findData(e.get("family", "sans"))
@@ -1101,13 +1201,15 @@ class EditTextAction(Action):
                           "маркери - щоб змінити розмір; або змініть текст і натисніть «Застосувати».")
 
     def _set_editor(self, reg):
-        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.bold, self.italic,
-                    self.align, self.btn_apply):
+        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
+                    self.italic, self.align, self.btn_apply):
             wdg.setEnabled(reg is not None)
         if reg is None:
             self.text_edit.setPlainText("")
             return
         fam, bold, italic = ops.guess_font(reg["font"], reg["flags"])
+        self.color = tuple(reg["color"])
+        self._paint_color()
         self.text_edit.setPlainText(reg["text"])
         self.size_spin.setValue(round(reg["size"] * 2) / 2)
         self.font_combo.setCurrentIndex(0)
@@ -1144,7 +1246,7 @@ class EditTextAction(Action):
         return {"page": self._page_no(), "bbox": base["bbox"], "src": base.get("src", base["bbox"]),
                 "text": self.text_edit.toPlainText().rstrip(), "size": float(self.size_spin.value()),
                 "family": fam, "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
-                "color": base["color"], "align": self.align.currentData(), "rotate": base["rotate"]}
+                "color": tuple(self.color), "align": self.align.currentData(), "rotate": base["rotate"]}
 
     def apply_edit(self):
         if self.work is None:
@@ -1173,7 +1275,10 @@ class EditTextAction(Action):
         if self.work is None:
             return
         before = self.session.snapshot()
-        if self.sel_edit >= 0:
+        if self.sel_edit >= 0 and self.session.edits[self.sel_edit].get("src", 0) is None:
+            self.session.remove(self.sel_edit)           # новий текст: просто прибираємо блок
+            self._commit_or_rollback(before)
+        elif self.sel_edit >= 0:
             idx = self.sel_edit
             e = dict(self.session.edits[idx], text="")
             self.session.replace(idx, e)

@@ -842,3 +842,75 @@ def test_preview_object_drag_and_resize(qapp, tmp_path):
     QtTest.QTest.mouseClick(view, QtCore.Qt.LeftButton, pos=c + QtCore.QPoint(40, 30))
     assert len(moved) == n
     pv.close()
+
+
+def test_fonts_registry_and_user_fonts(qapp, tmp_path):
+    import shutil
+
+    from PyQt5 import QtCore
+
+    from modules.workspace import fonts, ops
+    dj = ops.FONT_PATH
+    assert fonts.read_names(dj)[0].startswith("DejaVu")
+    assert fonts.read_names(str(tmp_path / "nope.ttf")) is None
+    junk = tmp_path / "junk.ttf"
+    junk.write_bytes(b"not a font")
+    assert fonts.read_names(str(junk)) is None
+    assert fonts.style_flags("Bold Italic") == (True, True) and fonts.style_flags("Regular") == (False, False)
+    mine = tmp_path / "MyFont.ttf"
+    shutil.copy(dj, mine)
+    st = QtCore.QSettings(str(tmp_path / "s.ini"), QtCore.QSettings.IniFormat)
+    assert fonts.remember_user_font(st, str(junk)) is None
+    fam = fonts.remember_user_font(st, str(mine))
+    assert fam and str(mine) in fonts.user_paths(st)
+    assert fam in fonts.registry(st)
+    # шрифт з реєстру вбудовується в PDF і діє для кирилиці
+    fonts.set_active_registry({"My Font": {(False, False): str(mine)}})
+    d = pymupdf.open()
+    pg = d.new_page(width=300, height=200)
+    ops.apply_text_edit(pg, {"page": 0, "bbox": (30, 40, 250, 70), "src": None, "text": "Привіт, світе",
+                             "size": 16, "family": "sys:My Font", "color": (0, 0, 0), "rotate": 0})
+    assert "Привіт, світе" in pg.get_text() and any(fonts.pdf_fontname(str(mine)) in f[4] for f in pg.get_fonts())
+    # родини вже немає - запасний DejaVu, а не помилка
+    fonts.set_active_registry({})
+    ops.apply_text_edit(pg, {"page": 0, "bbox": (30, 100, 250, 130), "src": None, "text": "Запасний шрифт",
+                             "size": 16, "family": "sys:Нема", "color": (0, 0, 0), "rotate": 0})
+    assert "Запасний шрифт" in pg.get_text()
+    fonts.set_active_registry(None)
+
+
+def test_editor_new_text_color_delete(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "n.pdf")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    act.btn_new.setChecked(True)
+    assert page.preview.view.place_enabled
+    page.preview.place_requested.emit(0.3, 0.6)
+    assert not page.preview.view.place_enabled and not act.btn_new.isChecked()      # режим вимкнувся
+    assert len(act.edits) == 1 and act.edits[0]["src"] is None and act.sel_edit == 0
+    assert "Новий текст" in act.work[0].get_text() and "Hello old world" in act.work[0].get_text()
+    act.text_edit.setPlainText("Red heading")
+    act.color = (1.0, 0.0, 0.0)
+    act.bold.setChecked(True)
+    act.size_spin.setValue(20)
+    act.apply_edit()
+    span = next(s for b in act.work[0].get_text("dict")["blocks"] if b["type"] == 0
+                for ln in b["lines"] for s in ln["spans"] if "Red" in s["text"])
+    assert span["color"] == 0xFF0000 and abs(span["size"] - 20) < 0.6
+    # старий текст сторінки не зачеплено, а новий блок можна видалити повністю
+    assert "Hello old world" in act.work[0].get_text()
+    act.delete_selected()
+    assert not act.edits and "Red heading" not in act.work[0].get_text()
+
+
+def test_editor_new_text_on_rotated_page_is_upright(qapp, tmp_path):
+    src = pymupdf.open()
+    src.new_page(width=300, height=200).set_rotation(90)
+    f = tmp_path / "r.pdf"
+    src.save(str(f))
+    page = _page_with_convert(qapp, tmp_path, [str(f)])
+    page.action_buttons["edit"].click()
+    act = page.current
+    page.preview.place_requested.emit(0.3, 0.3)
+    ln = act.work[0].get_text("dict")["blocks"][0]["lines"][0]
+    assert ln["dir"] == (0.0, -1.0)            # на сторінці з поворотом 90° текст у вигляді рівний

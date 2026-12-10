@@ -35,6 +35,7 @@ class _PageLabel(QtWidgets.QLabel):
     region_clicked = QtCore.pyqtSignal(int)     # індекс вибраної текстової області або -1
     object_clicked = QtCore.pyqtSignal(int)     # індекс вибраного об'єкта (правки)
     object_changed = QtCore.pyqtSignal(int, object)   # індекс, нова рамка (частки сторінки: l, t, r, b)
+    place_clicked = QtCore.pyqtSignal(float, float)   # клік у режимі розміщення (частки сторінки)
     HANDLE = 8
 
     def __init__(self, parent=None):
@@ -53,6 +54,7 @@ class _PageLabel(QtWidgets.QLabel):
         self.obj_sel = -1
         self._obj_drag = None    # (режим, початкова точка, початкова рамка, індекс)
         self.obj_live = None     # рамка об'єкта під час перетягування
+        self.place_enabled = False
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.ClickFocus)
 
@@ -237,7 +239,15 @@ class _PageLabel(QtWidgets.QLabel):
     def contextMenuEvent(self, e):
         e.accept()  # права кнопка призначена для пересування, меню не потрібне
 
+    def set_place(self, on):
+        self.place_enabled = on
+        self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.OpenHandCursor)
+
     def mousePressEvent(self, e):
+        if self.place_enabled and e.button() == QtCore.Qt.LeftButton and not self._pix_rect().isEmpty():
+            pt = self._to_frac(QtCore.QPointF(e.pos()))
+            self.place_clicked.emit(pt.x(), pt.y())
+            return
         if self.pick_enabled and e.button() == QtCore.Qt.LeftButton and self.objects \
                 and not self._pix_rect().isEmpty():
             idx, mode = self._obj_hit(QtCore.QPointF(e.pos()))
@@ -388,6 +398,7 @@ class PagePreview(QtWidgets.QWidget):
     region_picked = QtCore.pyqtSignal(int)
     object_selected = QtCore.pyqtSignal(int)
     object_moved = QtCore.pyqtSignal(int, object)
+    place_requested = QtCore.pyqtSignal(float, float)
     MIN_SCALE, MAX_SCALE = 0.1, 8.0
     MAX_PIXELS = 16_000_000          # обмеження пам'яті при великому збільшенні
     PDF_UNIT = 96 / 72               # «100%» = розмір на екрані при 96 dpi
@@ -417,6 +428,7 @@ class PagePreview(QtWidgets.QWidget):
         self.view.region_clicked.connect(self.region_picked.emit)
         self.view.object_clicked.connect(self.object_selected.emit)
         self.view.object_changed.connect(self.object_moved.emit)
+        self.view.place_clicked.connect(self.place_requested.emit)
         self._ext_doc = False        # документ належить дії (не закривати тут)
         self.scroll = _Scroll()
         self.scroll.setWidgetResizable(False)
@@ -572,6 +584,9 @@ class PagePreview(QtWidgets.QWidget):
         r = self._doc[self.page].rect
         l, t, rr, b = frac
         return (r.x0 + l * r.width, r.y0 + t * r.height, r.x0 + rr * r.width, r.y0 + b * r.height)
+
+    def set_place_mode(self, on):
+        self.view.set_place(on)
 
     def select_object(self, index):
         self.view.obj_sel = index

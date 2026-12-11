@@ -16,8 +16,17 @@ def remap_points(points, old_bbox, new_bbox):
     return [(nx0 + (x - ox0) / ow * (nx1 - nx0), ny0 + (y - oy0) / oh * (ny1 - ny0)) for x, y in points]
 
 
+def kind_of(edit):
+    """text | shape | image | erase"""
+    return edit.get("kind", "text")
+
+
+def is_text(edit):
+    return kind_of(edit) == "text"
+
+
 def is_shape(edit):
-    return edit.get("kind", "text") != "text"
+    return kind_of(edit) == "shape"
 
 
 class EditSession:

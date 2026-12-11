@@ -100,13 +100,19 @@ class _PageLabel(QtWidgets.QLabel):
             p.drawPolyline(QtGui.QPolygonF(pts))
         elif tool in ("line", "arrow") and len(pts) >= 2:
             p.drawLine(pts[0], pts[-1])
-        elif tool in ("rect", "ellipse") and len(pts) >= 2:
+        elif tool in ("rect", "ellipse", "erase") and len(pts) >= 2:
+            if tool == "erase":
+                pen.setStyle(QtCore.Qt.DashLine)
+                pen.setWidthF(1.5)
+                p.setPen(pen)
+                fill = QtGui.QColor(255, 255, 255, 90)
+                opacity = 1.0
             if fill is not None:
                 f = QtGui.QColor(fill)
                 f.setAlphaF(opacity)
                 p.setBrush(f)
             r = QtCore.QRectF(pts[0], pts[-1]).normalized()
-            (p.drawRect if tool == "rect" else p.drawEllipse)(r)
+            (p.drawEllipse if tool == "ellipse" else p.drawRect)(r)
 
     def _obj_px(self, i):
         f = self.obj_live if (self._obj_drag and self._obj_drag[3] == i and self.obj_live is not None) \

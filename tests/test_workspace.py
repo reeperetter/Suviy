@@ -1018,3 +1018,47 @@ def test_editor_draw_select_restyle_delete(qapp, tmp_path):
     ops_mod.edit_pdf(act.src, str(out), act.edits)                            # збереження: фігури потрапляють у файл
     with pymupdf.open(out) as saved:
         assert saved[0].get_drawings() and "Hello old world" in saved[0].get_text()
+
+
+def test_editor_erase_image_clipboard(qapp, tmp_path):
+    from PIL import Image, ImageDraw
+    from PyQt5 import QtWidgets
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "e.pdf")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    # гумка прибирає текст
+    act.tool_buttons["erase"].click()
+    page.preview.shape_finished.emit("erase", [(0.0, 0.0), (1.0, 1.0)])
+    assert act.edits[0]["kind"] == "erase" and "Hello" not in act.work[0].get_text()
+    assert page.preview.view.outlines == [True]
+    act.tool_buttons["select"].click()
+    act.undo_last()
+    assert "Hello old world" in act.work[0].get_text()
+    # підпис: світле тло стає прозорим
+    src = tmp_path / "sig.jpg"
+    im = Image.new("RGB", (200, 80), "white")
+    ImageDraw.Draw(im).line((5, 70, 190, 10), fill=(10, 10, 10), width=4)
+    im.save(src)
+    out, (w, h) = act._import_image(str(src), "sign", signature=True)
+    with Image.open(out) as s:
+        assert s.mode == "RGBA" and s.getpixel((0, 0))[3] == 0 and w > 100
+    assert act._add_image_edit(out, w, h)
+    assert act.edits[-1]["kind"] == "image" and len(act.work[0].get_images()) == 1
+    assert not act.btn_apply.isEnabled()
+    # копіювати / вставити / дублювати
+    n = len(act.edits)
+    act.duplicate_selected()
+    assert len(act.edits) == n + 1
+    b0, b1 = act.edits[-2]["bbox"], act.edits[-1]["bbox"]
+    assert abs(b1[0] - b0[0] - 12) < 0.01
+    act.paste_clipboard()
+    assert len(act.edits) == n + 2 and act.edits[-1]["bbox"][0] > b1[0]
+    # текст із буфера -> новий текстовий блок
+    QtWidgets.QApplication.clipboard().setText("Вставлений рядок")
+    act.paste_clipboard()
+    assert act.edits[-1]["text"] == "Вставлений рядок" and act.edits[-1]["src"] is None
+    # збереження
+    out_pdf = tmp_path / "e_saved.pdf"
+    __import__("modules.workspace.ops", fromlist=["x"]).edit_pdf(act.src, str(out_pdf), act.edits)
+    with pymupdf.open(out_pdf) as saved:
+        assert saved[0].get_images() and "Вставлений" in saved[0].get_text()

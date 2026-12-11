@@ -247,6 +247,20 @@ def _has_hidden_text(page, rect):
         return False
 
 
+def sample_page_bg(page, rect, dpi=96):
+    """Колір фону довкола області rect (координати неповернутої сторінки) за картинкою сторінки."""
+    from PIL import Image
+    sc = dpi / 72.0
+    try:
+        pix = page.get_pixmap(dpi=dpi)
+        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples) if pix.n == 3 \
+            else Image.frombytes("RGB", (pix.width, pix.height), pymupdf.Pixmap(pymupdf.csRGB, pix).samples)
+        view = pymupdf.Rect(rect) * page.rotation_matrix
+        return sample_bg_color(img, (view.x0 * sc, view.y0 * sc, view.x1 * sc, view.y1 * sc))
+    except Exception:
+        return (1, 1, 1)
+
+
 def _paint_over_scan(page, rect, rotate, others, dpi=96):
     """Старий текст скану - частина зображення: редакція його не прибирає. Зафарбовуємо
     область кольором фону, взятим довкола неї, щоб старий текст не просвічував."""
@@ -321,6 +335,52 @@ def apply_text_edit(page, edit):
 SHAPES = ("pen", "marker", "line", "arrow", "rect", "ellipse")
 
 
+def apply_erase(page, e):
+    """Гумка: прибирає з області текст, піксели зображень (скан) і лінії, що цілком у ній,
+    а місце заливає кольором e['color'] або (якщо None) кольором фону довкола."""
+    rect = pymupdf.Rect(e["bbox"]) & (page.rect * page.derotation_matrix)
+    if rect.is_empty or rect.width < 0.5 or rect.height < 0.5:
+        return
+    color = e.get("color")
+    fill = tuple(color) if color else sample_page_bg(page, rect)
+    page.add_redact_annot(rect, fill=fill)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED)
+
+
+def apply_image(page, e):
+    """Вставляє зображення (файл e['path']) у рамку e['bbox'] із збереженням пропорцій."""
+    import os
+    path = e.get("path")
+    if not path or not os.path.isfile(path):
+        return
+    page.insert_image(pymupdf.Rect(e["bbox"]), filename=path, keep_proportion=True,
+                      rotate=page.rotation % 360, overlay=True)
+
+
+def make_signature(src_path, out_png, tint=None, white_cut=235):
+    """Робить із фото/скану підпису PNG із прозорим тлом (світле стає прозорим).
+    tint - (r, g, b) 0..255, щоб перефарбувати штрихи (наприклад, у синій)."""
+    from PIL import Image, ImageOps
+    img = Image.open(src_path)
+    img = ImageOps.exif_transpose(img).convert("RGBA")
+    gray = img.convert("L")
+    alpha = gray.point(lambda v: 0 if v >= white_cut else min(255, int((white_cut - v) * 255 / max(white_cut - 120, 1))))
+    if "A" in Image.open(src_path).getbands():
+        orig_a = img.getchannel("A")
+        alpha = Image.composite(alpha, Image.new("L", img.size, 0), orig_a.point(lambda a: 255 if a > 8 else 0))
+    if tint:
+        base = Image.new("RGBA", img.size, tuple(tint) + (255,))
+    else:
+        base = img.copy()
+    base.putalpha(alpha)
+    bbox = alpha.getbbox()
+    if bbox:
+        base = base.crop(bbox)
+    base.save(out_png)
+    return out_png
+
+
 def shape_bbox(points, width):
     """Рамка фігури за її точками з запасом на товщину (щоб було за що ухопитись)."""
     xs, ys = [p[0] for p in points], [p[1] for p in points]
@@ -368,10 +428,16 @@ def apply_shape(page, e):
 
 def apply_text_edits(doc, edits):
     for e in edits:
-        if e.get("kind", "text") == "text":
-            apply_text_edit(doc[e["page"]], e)
-        else:
-            apply_shape(doc[e["page"]], e)
+        kind = e.get("kind", "text")
+        page = doc[e["page"]]
+        if kind == "text":
+            apply_text_edit(page, e)
+        elif kind == "shape":
+            apply_shape(page, e)
+        elif kind == "image":
+            apply_image(page, e)
+        elif kind == "erase":
+            apply_erase(page, e)
 
 
 def edit_pdf(src, out_path, edits):

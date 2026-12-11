@@ -24,7 +24,7 @@ from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
 from modules.workspace import fonts, ops, printing
-from modules.workspace.editor_model import EditSession, is_shape
+from modules.workspace.editor_model import EditSession, is_shape, is_text, kind_of
 from ui_icons import set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
@@ -825,6 +825,7 @@ class EditTextAction(Action):
         self.obj_map = []         # індекси правок поточної сторінки в порядку рамок на перегляді
         self._keep_object = False  # під час перебудови зберігати вибраний об'єкт
         self._shortcuts = []
+        self._tmp_dir = None
 
     @property
     def edits(self):
@@ -850,7 +851,9 @@ class EditTextAction(Action):
         preview.page_changed.connect(self._reload_regions)
         self._shortcuts = []
         for seq, slot in (("Ctrl+Z", self.undo_last), ("Ctrl+Y", self.redo_last),
-                          ("Ctrl+Shift+Z", self.redo_last), ("Delete", self.delete_selected)):
+                          ("Ctrl+Shift+Z", self.redo_last), ("Delete", self.delete_selected),
+                          ("Ctrl+C", self.copy_selected), ("Ctrl+X", self.cut_selected),
+                          ("Ctrl+V", self.paste_clipboard), ("Ctrl+D", self.duplicate_selected)):
             sc = QtWidgets.QShortcut(QtGui.QKeySequence(seq), preview)
             sc.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(slot)
@@ -879,6 +882,9 @@ class EditTextAction(Action):
         self.src, self.session, self.regions, self.sel, self.sel_edit = None, EditSession(), [], -1, -1
         self.obj_map = []
         self.preview = None
+        if self._tmp_dir:
+            shutil.rmtree(self._tmp_dir, ignore_errors=True)
+            self._tmp_dir = None
 
     def _close_work(self):
         if self.work is not None:
@@ -965,6 +971,32 @@ class EditTextAction(Action):
         self.btn_new.toggled.connect(self._toggle_place)
         lay.addWidget(self.btn_new)
         self._build_draw_tools(lay)
+        irow = QtWidgets.QHBoxLayout()
+        self.btn_image = QtWidgets.QPushButton("Зображення…")
+        self.btn_image.setObjectName("BtnSecondary")
+        self.btn_image.setToolTip("Вставити картинку на поточну сторінку")
+        self.btn_image.clicked.connect(self.insert_image)
+        self.btn_sign = QtWidgets.QPushButton("Підпис…")
+        self.btn_sign.setObjectName("BtnSecondary")
+        self.btn_sign.setToolTip("Вставити підпис із фото чи скану: світле тло стане прозорим")
+        self.btn_sign.clicked.connect(self.insert_signature)
+        irow.addWidget(self.btn_image)
+        irow.addWidget(self.btn_sign)
+        lay.addLayout(irow)
+        crow = QtWidgets.QHBoxLayout()
+        self.clip_buttons = {}
+        for key, label, tip, slot in (
+                ("copy", "Копіювати", "Ctrl+C", self.copy_selected),
+                ("cut", "Вирізати", "Ctrl+X", self.cut_selected),
+                ("paste", "Вставити", "Ctrl+V - об'єкт, картинку чи текст із буфера", self.paste_clipboard),
+                ("dup", "Дублювати", "Ctrl+D", self.duplicate_selected)):
+            b = QtWidgets.QPushButton(label)
+            b.setObjectName("BtnSecondary")
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            crow.addWidget(b)
+            self.clip_buttons[key] = b
+        lay.addLayout(crow)
         brow = QtWidgets.QHBoxLayout()
         self.btn_apply = QtWidgets.QPushButton("Застосувати")
         self.btn_apply.setObjectName("BtnPrimary")
@@ -1065,8 +1097,9 @@ class EditTextAction(Action):
 
     # --- малювання -------------------------------------------------------------
     TOOLS = (("select", "Вибір"), ("pen", "Олівець"), ("line", "Лінія"), ("arrow", "Стрілка"),
-             ("rect", "Прямокутник"), ("ellipse", "Еліпс"), ("marker", "Маркер"))
-    DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0)}
+             ("rect", "Прямокутник"), ("ellipse", "Еліпс"), ("marker", "Маркер"), ("erase", "Гумка"))
+    DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0), "erase": ((0.88, 0.0, 0.0), 1.0)}
+    CLIP_MIME = "application/x-suviy-edits"
 
     def _build_draw_tools(self, lay):
         self.tool = "select"
@@ -1081,7 +1114,10 @@ class EditTextAction(Action):
             b = QtWidgets.QPushButton(label)
             b.setObjectName("BtnSecondary")
             b.setCheckable(True)
-            b.setToolTip("Малювання: потягніть мишею по сторінці" if key != "select" else "Вибір і редагування тексту")
+            b.setToolTip({"select": "Вибір і редагування тексту",
+                          "erase": "Гумка: обведіть область - текст, картинки й лінії в ній зникнуть. "
+                                   "Для скану місце зафарбується кольором фону (або вашим, якщо ввімкнено «Заливка»)."
+                          }.get(key, "Малювання: потягніть мишею по сторінці"))
             self.tool_group.addButton(b)
             self.tool_buttons[key] = b
             b.clicked.connect(lambda _=False, k=key: self._set_tool(k))
@@ -1124,6 +1160,8 @@ class EditTextAction(Action):
 
     def _style_tuple(self):
         fill = QtGui.QColor.fromRgbF(*self.fill) if self.fill_check.isChecked() and self.tool in ("rect", "ellipse") else None
+        if self.tool == "erase":
+            return (QtGui.QColor(224, 0, 0), 1.0, None, 1.0)
         return (QtGui.QColor.fromRgbF(*self.stroke), float(self.width_spin.value()), fill, self._opacity())
 
     def _set_tool(self, key):
@@ -1191,6 +1229,17 @@ class EditTextAction(Action):
         for x, y in pts:
             vx, vy = self.preview.frac_to_page((x, y, x, y))[:2]
             pg.append(tuple(pymupdf.Point(vx, vy) * page.derotation_matrix))
+        if tool == "erase":
+            xs, ys = [p[0] for p in (pg[0], pg[-1])], [p[1] for p in (pg[0], pg[-1])]
+            e = {"kind": "erase", "page": pno, "src": None, "bbox": (min(xs), min(ys), max(xs), max(ys)),
+                 "color": tuple(self.fill) if self.fill_check.isChecked() else None}
+            before = self.session.snapshot()
+            idx = self.session.add(e)
+            if self._commit_or_rollback(before, idx) and idx in self.obj_map:
+                self.sel_edit = idx
+                self.preview.select_object(self.obj_map.index(idx))
+                self._after_edits_changed()
+            return
         width = float(self.width_spin.value())
         e = {"kind": "shape", "shape": tool, "page": pno, "src": None, "color": tuple(self.stroke),
              "width": width, "fill": None, "opacity": self._opacity(tool)}
@@ -1241,6 +1290,194 @@ class EditTextAction(Action):
             self.text_edit.setFocus()
             self.text_edit.selectAll()
 
+    # --- зображення, підпис, буфер обміну ----------------------------------------
+    def _tmp(self, name):
+        if not self._tmp_dir:
+            self._tmp_dir = tempfile.mkdtemp(prefix="suviy_edit_")
+        return os.path.join(self._tmp_dir, name)
+
+    def _add_image_edit(self, path, px_w, px_h, pno=None):
+        """Додає зображення по центру поточної сторінки (не ширше 40% сторінки)."""
+        if self.work is None or px_w <= 0 or px_h <= 0:
+            return False
+        pno = min(self._page_no() if pno is None else pno, len(self.work) - 1)
+        page = self.work[pno]
+        r = page.rect * page.derotation_matrix            # неповернуті координати
+        w = min(px_w * 0.75, r.width * 0.4)
+        h = w * px_h / px_w
+        if h > r.height * 0.6:
+            h = r.height * 0.6
+            w = h * px_w / px_h
+        cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+        e = {"kind": "image", "page": pno, "src": None, "path": path,
+             "bbox": (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)}
+        before = self.session.snapshot()
+        idx = self.session.add(e)
+        if self._commit_or_rollback(before, idx) and idx in self.obj_map:
+            self._object_selected(self.obj_map.index(idx))
+            self.preview.select_object(self.obj_map.index(idx))
+            return True
+        return False
+
+    def _import_image(self, src, name, signature=False):
+        from PIL import Image
+        base = f"{name}_{len(self.edits)}_{int(QtCore.QDateTime.currentMSecsSinceEpoch() % 10**8)}.png"
+        out = self._tmp(base)
+        if signature:
+            ops.make_signature(src, out)
+        else:
+            Image.open(src).convert("RGBA").save(out)
+        with Image.open(out) as im:
+            return out, im.size
+
+    def insert_image(self):
+        if self.work is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self.btn_image, "Вставити зображення", "", "Зображення (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)")
+        if not path:
+            return
+        try:
+            out, (w, h) = self._import_image(path, "img")
+        except Exception as e:
+            self.status.setText(f"Не вдалося відкрити зображення: {e}")
+            return
+        self._add_image_edit(out, w, h)
+
+    def insert_signature(self):
+        if self.work is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self.btn_sign, "Файл із підписом (фото чи скан на світлому тлі, або PNG)", "",
+            "Зображення (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)")
+        if not path:
+            return
+        try:
+            out, (w, h) = self._import_image(path, "sign", signature=True)
+        except Exception as e:
+            self.status.setText(f"Не вдалося обробити підпис: {e}")
+            return
+        self._add_image_edit(out, w, h)
+
+    def _selected_clip(self):
+        """Правки для копіювання: вибраний об'єкт або виділений текстовий блок сторінки."""
+        import copy
+        if self.sel_edit >= 0 and self.sel_edit < len(self.edits):
+            e = copy.deepcopy(self.edits[self.sel_edit])
+            if is_text(e):
+                e["src"] = None
+            return [e]
+        if 0 <= self.sel < len(self.regions):
+            e = self._edit_from_panel(self.regions[self.sel])
+            e["src"] = None
+            return [e]
+        return []
+
+    def _put_clip(self, items):
+        import json
+        mime = QtCore.QMimeData()
+        mime.setData(self.CLIP_MIME, json.dumps(items).encode("utf-8"))
+        texts = [e["text"] for e in items if is_text(e) and e.get("text")]
+        if texts:
+            mime.setText("\n".join(texts))
+        QtWidgets.QApplication.clipboard().setMimeData(mime)
+
+    def copy_selected(self):
+        items = self._selected_clip()
+        if not items:
+            self.status.setText("Спершу виберіть об'єкт або текст.")
+            return False
+        self._put_clip(items)
+        self.status.setText("Скопійовано.")
+        return True
+
+    def cut_selected(self):
+        if self.copy_selected():
+            self.delete_selected()
+
+    def duplicate_selected(self):
+        if self.copy_selected():
+            self.paste_clipboard()
+
+    def _shift_edit(self, e, dx, dy, pno):
+        e = dict(e)
+        x0, y0, x1, y1 = e["bbox"]
+        e["bbox"] = (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+        if e.get("points"):
+            e["points"] = [(x + dx, y + dy) for x, y in e["points"]]
+        for k in ("color", "fill"):
+            if e.get(k) is not None:
+                e[k] = tuple(e[k])
+        e["page"] = pno
+        return e
+
+    def paste_clipboard(self):
+        """Вставляє з буфера: об'єкти редактора, картинку або текст."""
+        import json
+        if self.work is None:
+            return
+        pno = min(self._page_no(), len(self.work) - 1)
+        page = self.work[pno]
+        bounds = page.rect * page.derotation_matrix
+        mime = QtWidgets.QApplication.clipboard().mimeData()
+        if mime is None:
+            return
+        if mime.hasFormat(self.CLIP_MIME):
+            try:
+                items = json.loads(bytes(mime.data(self.CLIP_MIME)).decode("utf-8"))
+            except ValueError:
+                items = []
+            before = self.session.snapshot()
+            idx, new_items = -1, []
+            for e in items:
+                same = e.get("page") == pno
+                d = 12.0 if same else 0.0
+                ne = self._shift_edit(e, d, d, pno)
+                x0, y0, x1, y1 = ne["bbox"]
+                sx = min(0.0, bounds.x1 - x1)
+                sy = min(0.0, bounds.y1 - y1)
+                sx = max(sx, bounds.x0 - x0) if x0 + sx < bounds.x0 else sx
+                sy = max(sy, bounds.y0 - y0) if y0 + sy < bounds.y0 else sy
+                if sx or sy:
+                    ne = self._shift_edit(ne, sx, sy, pno)
+                idx = self.session.add(ne)
+                new_items.append(ne)
+            if idx >= 0 and self._commit_or_rollback(before, idx):
+                self._put_clip(new_items)          # наступна вставка зсунеться ще
+                if idx in self.obj_map:
+                    self._object_selected(self.obj_map.index(idx))
+                    self.preview.select_object(self.obj_map.index(idx))
+            return
+        if mime.hasImage():
+            img = QtGui.QImage(mime.imageData())
+            if not img.isNull():
+                out = self._tmp(f"clip_{len(self.edits)}_{int(QtCore.QDateTime.currentMSecsSinceEpoch() % 10**8)}.png")
+                if img.save(out, "PNG"):
+                    self._add_image_edit(out, img.width(), img.height(), pno)
+                return
+        if mime.hasText() and mime.text().strip():
+            self._paste_text(mime.text().strip(), pno)
+
+    def _paste_text(self, text, pno):
+        page = self.work[pno]
+        r = page.rect * page.derotation_matrix
+        size = float(self.size_spin.value()) if self.size_spin.value() >= 4 else 14.0
+        w = min(300.0, r.width * 0.6)
+        lines = max(1, min(40, len(text) // 40 + text.count("\n") + 1))
+        view = pymupdf.Rect(r.x0 + r.width * 0.15, r.y0 + r.height * 0.2, r.x0 + r.width * 0.15 + w,
+                            r.y0 + r.height * 0.2 + size * 1.4 * lines)
+        fam = self.font_combo.currentData()
+        if fam in ("auto", "__add__", None):
+            fam = "sans"
+        e = {"page": pno, "bbox": tuple(view & r), "src": None, "text": text, "size": size, "family": fam,
+             "bold": self.bold.isChecked(), "italic": self.italic.isChecked(), "color": tuple(self.color),
+             "align": 0, "rotate": page.rotation % 360}
+        before = self.session.snapshot()
+        idx = self.session.add(e)
+        if self._commit_or_rollback(before, idx) and idx in self.obj_map:
+            self._object_selected(self.obj_map.index(idx))
+            self.preview.select_object(self.obj_map.index(idx))
+
     def _after_edits_changed(self):
         if not hasattr(self, "btn_undo"):
             return
@@ -1270,7 +1507,7 @@ class EditTextAction(Action):
             rects.append(tuple(pymupdf.Rect(e["bbox"]) * rot))
         sel = self.obj_map.index(selected_edit) if selected_edit in self.obj_map else -1
         self.sel_edit = selected_edit if sel >= 0 else -1
-        self.preview.set_objects(rects, sel, [not is_shape(self.session.edits[i]) for i in self.obj_map])
+        self.preview.set_objects(rects, sel, [kind_of(self.session.edits[i]) in ("text", "erase") for i in self.obj_map])
 
     def _reload_regions(self, *_):
         keep = self.sel_edit
@@ -1339,6 +1576,17 @@ class EditTextAction(Action):
         self._rebuild(keep_edit)
         return False
 
+    def _load_other(self, e):
+        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
+                    self.italic, self.align, self.btn_apply):
+            wdg.setEnabled(False)
+        if e.get("kind") == "erase":
+            self.info.setText("Гумка: область очищена. Перетягніть або змініть розмір рамки; "
+                              "Delete або «Повернути оригінал» - повернути вміст.")
+        else:
+            self.info.setText("Зображення: перетягніть, щоб перемістити; маркери - змінити розмір; "
+                              "Delete - видалити.")
+
     def _load_shape(self, e):
         """Вибрана фігура: показуємо її лінію/заливку, текстові поля вимикаємо."""
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
@@ -1360,6 +1608,8 @@ class EditTextAction(Action):
         """Показує параметри вибраної правки в панелі."""
         if is_shape(e):
             return self._load_shape(e)
+        if not is_text(e):
+            return self._load_other(e)
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
                     self.italic, self.align, self.btn_apply):
             wdg.setEnabled(True)
@@ -1428,7 +1678,7 @@ class EditTextAction(Action):
         if self.work is None:
             return
         before = self.session.snapshot()
-        if self.sel_edit >= 0 and is_shape(self.session.edits[self.sel_edit]):
+        if self.sel_edit >= 0 and not is_text(self.session.edits[self.sel_edit]):
             return
         if self.sel_edit >= 0:                 # змінюємо вибраний об'єкт
             idx = self.sel_edit
@@ -1453,7 +1703,7 @@ class EditTextAction(Action):
         if self.work is None:
             return
         before = self.session.snapshot()
-        if self.sel_edit >= 0 and (is_shape(self.session.edits[self.sel_edit])
+        if self.sel_edit >= 0 and (not is_text(self.session.edits[self.sel_edit])
                                    or self.session.edits[self.sel_edit].get("src", 0) is None):
             self.session.remove(self.sel_edit)           # фігура чи новий текст: просто прибираємо
             self._commit_or_rollback(before)

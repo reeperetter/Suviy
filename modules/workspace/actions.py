@@ -24,7 +24,7 @@ from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
 from modules.workspace import fonts, ops, printing
-from modules.workspace.editor_model import EditSession
+from modules.workspace.editor_model import EditSession, is_shape
 from ui_icons import set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
@@ -846,6 +846,7 @@ class EditTextAction(Action):
         preview.object_selected.connect(self._object_selected)
         preview.object_moved.connect(self._object_moved)
         preview.place_requested.connect(self._place_text)
+        preview.shape_finished.connect(self._shape_drawn)
         preview.page_changed.connect(self._reload_regions)
         self._shortcuts = []
         for seq, slot in (("Ctrl+Z", self.undo_last), ("Ctrl+Y", self.redo_last),
@@ -861,10 +862,12 @@ class EditTextAction(Action):
             preview.object_selected.disconnect(self._object_selected)
             preview.object_moved.disconnect(self._object_moved)
             preview.place_requested.disconnect(self._place_text)
+            preview.shape_finished.disconnect(self._shape_drawn)
             preview.page_changed.disconnect(self._reload_regions)
         except TypeError:
             pass
         preview.set_place_mode(False)
+        preview.set_draw_tool(None)
         for sc in self._shortcuts:
             sc.setEnabled(False)
             sc.deleteLater()
@@ -961,6 +964,7 @@ class EditTextAction(Action):
         self.btn_new.setToolTip("Клацніть на сторінці, де має бути новий текст")
         self.btn_new.toggled.connect(self._toggle_place)
         lay.addWidget(self.btn_new)
+        self._build_draw_tools(lay)
         brow = QtWidgets.QHBoxLayout()
         self.btn_apply = QtWidgets.QPushButton("Застосувати")
         self.btn_apply.setObjectName("BtnPrimary")
@@ -1056,6 +1060,159 @@ class EditTextAction(Action):
     def _toggle_place(self, on):
         if self.preview is not None:
             self.preview.set_place_mode(on)
+            if on:
+                self.tool_buttons["select"].setChecked(True)
+
+    # --- малювання -------------------------------------------------------------
+    TOOLS = (("select", "Вибір"), ("pen", "Олівець"), ("line", "Лінія"), ("arrow", "Стрілка"),
+             ("rect", "Прямокутник"), ("ellipse", "Еліпс"), ("marker", "Маркер"))
+    DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0)}
+
+    def _build_draw_tools(self, lay):
+        self.tool = "select"
+        self._loading = False
+        self.stroke = (0.88, 0.0, 0.0)
+        self.fill = (0.8, 0.9, 1.0)
+        self._tool_style = {}
+        grid = QtWidgets.QGridLayout()
+        self.tool_group = QtWidgets.QButtonGroup(lay.parentWidget())
+        self.tool_buttons = {}
+        for i, (key, label) in enumerate(self.TOOLS):
+            b = QtWidgets.QPushButton(label)
+            b.setObjectName("BtnSecondary")
+            b.setCheckable(True)
+            b.setToolTip("Малювання: потягніть мишею по сторінці" if key != "select" else "Вибір і редагування тексту")
+            self.tool_group.addButton(b)
+            self.tool_buttons[key] = b
+            b.clicked.connect(lambda _=False, k=key: self._set_tool(k))
+            grid.addWidget(b, i // 4, i % 4)
+        self.tool_buttons["select"].setChecked(True)
+        lay.addLayout(grid)
+        prow = QtWidgets.QHBoxLayout()
+        self.stroke_btn = QtWidgets.QPushButton("")
+        self.stroke_btn.setObjectName("BtnSecondary")
+        self.stroke_btn.setFixedWidth(40)
+        self.stroke_btn.setToolTip("Колір лінії")
+        self.stroke_btn.clicked.connect(lambda: self._pick_shape_color("stroke"))
+        self.width_spin = QtWidgets.QDoubleSpinBox()
+        self.width_spin.setRange(0.5, 60.0)
+        self.width_spin.setSingleStep(0.5)
+        self.width_spin.setValue(2.0)
+        self.width_spin.setSuffix(" pt")
+        self.width_spin.setToolTip("Товщина лінії")
+        self.width_spin.valueChanged.connect(self._style_changed)
+        self.fill_check = QtWidgets.QCheckBox("Заливка")
+        self.fill_check.toggled.connect(self._style_changed)
+        self.fill_btn = QtWidgets.QPushButton("")
+        self.fill_btn.setObjectName("BtnSecondary")
+        self.fill_btn.setFixedWidth(40)
+        self.fill_btn.setToolTip("Колір заливки (прямокутник, еліпс)")
+        self.fill_btn.clicked.connect(lambda: self._pick_shape_color("fill"))
+        for w in (QtWidgets.QLabel("Лінія:"), self.stroke_btn, self.width_spin, self.fill_check, self.fill_btn):
+            prow.addWidget(w)
+        lay.addLayout(prow)
+        self._paint_swatch(self.stroke_btn, self.stroke)
+        self._paint_swatch(self.fill_btn, self.fill)
+
+    @staticmethod
+    def _paint_swatch(btn, rgb):
+        r, g, b = (round(v * 255) for v in rgb)
+        btn.setStyleSheet(f"background-color: rgb({r},{g},{b}); border: 1px solid #888;")
+
+    def _opacity(self, tool=None):
+        return 0.35 if (tool or self.tool) == "marker" else 1.0
+
+    def _style_tuple(self):
+        fill = QtGui.QColor.fromRgbF(*self.fill) if self.fill_check.isChecked() and self.tool in ("rect", "ellipse") else None
+        return (QtGui.QColor.fromRgbF(*self.stroke), float(self.width_spin.value()), fill, self._opacity())
+
+    def _set_tool(self, key):
+        if key == self.tool:
+            return
+        self._tool_style[self.tool] = (self.stroke, self.width_spin.value())
+        self.tool = key
+        if key != "select":
+            stroke, width = self._tool_style.get(key) or self.DEFAULT_STYLE.get(key) or (self.stroke, self.width_spin.value())
+            self.stroke = stroke
+            self._loading = True
+            self.width_spin.setValue(width)
+            self._loading = False
+            self._paint_swatch(self.stroke_btn, self.stroke)
+            self.btn_new.setChecked(False)
+            self.sel_edit = -1                       # малюємо нове, вибрану фігуру не чіпаємо
+            if self.preview is not None:
+                self.preview.select_object(-1)
+        if self.preview is not None:
+            self.preview.set_draw_tool(None if key == "select" else key, self._style_tuple())
+        self._after_edits_changed()
+
+    def _pick_shape_color(self, which):
+        cur = self.stroke if which == "stroke" else self.fill
+        c = QtWidgets.QColorDialog.getColor(QtGui.QColor.fromRgbF(*cur), self.stroke_btn, "Колір")
+        if not c.isValid():
+            return
+        rgb = (c.redF(), c.greenF(), c.blueF())
+        if which == "stroke":
+            self.stroke = rgb
+            self._paint_swatch(self.stroke_btn, rgb)
+        else:
+            self.fill = rgb
+            self._paint_swatch(self.fill_btn, rgb)
+            self.fill_check.setChecked(True)
+        self._style_changed()
+
+    def _style_changed(self, *_):
+        """Змінили колір/товщину/заливку: оновлюємо стиль малювання або вибрану фігуру."""
+        if self._loading:
+            return
+        if self.preview is not None and self.tool != "select":
+            self.preview.set_draw_tool(self.tool, self._style_tuple())
+        if self.tool != "select" or self.work is None or self.sel_edit < 0 \
+                or not is_shape(self.session.edits[self.sel_edit]):
+            return
+        e = self.session.edits[self.sel_edit]
+        before = self.session.snapshot()
+        has_fill = e["shape"] in ("rect", "ellipse")
+        self.session.update(self.sel_edit, color=tuple(self.stroke), width=float(self.width_spin.value()),
+                            fill=tuple(self.fill) if (has_fill and self.fill_check.isChecked()) else None)
+        idx = self.sel_edit
+        if e["shape"] in ("pen", "marker", "line", "arrow"):
+            ne = self.session.edits[idx]
+            ne["bbox"] = ops.shape_bbox(ne["points"], ne["width"])
+        self._commit_or_rollback(before, idx)
+
+    def _shape_drawn(self, tool, pts):
+        """Користувач намалював фігуру: pts - точки в частках сторінки."""
+        if self.work is None:
+            return
+        pno = min(self._page_no(), len(self.work) - 1)
+        page = self.work[pno]
+        pg = []
+        for x, y in pts:
+            vx, vy = self.preview.frac_to_page((x, y, x, y))[:2]
+            pg.append(tuple(pymupdf.Point(vx, vy) * page.derotation_matrix))
+        width = float(self.width_spin.value())
+        e = {"kind": "shape", "shape": tool, "page": pno, "src": None, "color": tuple(self.stroke),
+             "width": width, "fill": None, "opacity": self._opacity(tool)}
+        if tool in ("rect", "ellipse"):
+            xs, ys = [p[0] for p in (pg[0], pg[-1])], [p[1] for p in (pg[0], pg[-1])]
+            e["bbox"] = (min(xs), min(ys), max(xs), max(ys))
+            if self.fill_check.isChecked():
+                e["fill"] = tuple(self.fill)
+        else:
+            if tool in ("line", "arrow"):
+                pg = [pg[0], pg[-1]]
+            elif len(pg) > 400:
+                step = len(pg) / 400.0
+                pg = [pg[int(i * step)] for i in range(400)] + [pg[-1]]
+            e["points"] = pg
+            e["bbox"] = ops.shape_bbox(pg, width)
+        before = self.session.snapshot()
+        idx = self.session.add(e)
+        if self._commit_or_rollback(before, idx) and idx in self.obj_map:
+            self.sel_edit = idx
+            self.preview.select_object(self.obj_map.index(idx))
+            self._after_edits_changed()
 
     def _place_text(self, fx, fy):
         """Клік у режимі «Додати текст»: створює порожній текстовий блок у цій точці."""
@@ -1113,7 +1270,7 @@ class EditTextAction(Action):
             rects.append(tuple(pymupdf.Rect(e["bbox"]) * rot))
         sel = self.obj_map.index(selected_edit) if selected_edit in self.obj_map else -1
         self.sel_edit = selected_edit if sel >= 0 else -1
-        self.preview.set_objects(rects, sel)
+        self.preview.set_objects(rects, sel, [not is_shape(self.session.edits[i]) for i in self.obj_map])
 
     def _reload_regions(self, *_):
         keep = self.sel_edit
@@ -1182,8 +1339,27 @@ class EditTextAction(Action):
         self._rebuild(keep_edit)
         return False
 
+    def _load_shape(self, e):
+        """Вибрана фігура: показуємо її лінію/заливку, текстові поля вимикаємо."""
+        for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
+                    self.italic, self.align, self.btn_apply):
+            wdg.setEnabled(False)
+        self._loading = True
+        self.stroke = tuple(e.get("color", (0, 0, 0)))
+        self.width_spin.setValue(float(e.get("width", 2.0)))
+        self.fill_check.setChecked(bool(e.get("fill")))
+        if e.get("fill"):
+            self.fill = tuple(e["fill"])
+        self._loading = False
+        self._paint_swatch(self.stroke_btn, self.stroke)
+        self._paint_swatch(self.fill_btn, self.fill)
+        self.info.setText("Фігура: перетягніть, щоб перемістити; потягніть за маркери - змінити розмір; "
+                          "колір, товщину й заливку змінюйте нижче; Delete - видалити.")
+
     def _load_edit(self, e):
         """Показує параметри вибраної правки в панелі."""
+        if is_shape(e):
+            return self._load_shape(e)
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
                     self.italic, self.align, self.btn_apply):
             wdg.setEnabled(True)
@@ -1252,6 +1428,8 @@ class EditTextAction(Action):
         if self.work is None:
             return
         before = self.session.snapshot()
+        if self.sel_edit >= 0 and is_shape(self.session.edits[self.sel_edit]):
+            return
         if self.sel_edit >= 0:                 # змінюємо вибраний об'єкт
             idx = self.sel_edit
             self.session.replace(idx, self._edit_from_panel(self.session.edits[idx]))
@@ -1275,8 +1453,9 @@ class EditTextAction(Action):
         if self.work is None:
             return
         before = self.session.snapshot()
-        if self.sel_edit >= 0 and self.session.edits[self.sel_edit].get("src", 0) is None:
-            self.session.remove(self.sel_edit)           # новий текст: просто прибираємо блок
+        if self.sel_edit >= 0 and (is_shape(self.session.edits[self.sel_edit])
+                                   or self.session.edits[self.sel_edit].get("src", 0) is None):
+            self.session.remove(self.sel_edit)           # фігура чи новий текст: просто прибираємо
             self._commit_or_rollback(before)
         elif self.sel_edit >= 0:
             idx = self.sel_edit
@@ -1337,7 +1516,7 @@ class EditTextAction(Action):
     def options(self):
         if not self.edits:
             raise ValueError("Спочатку внесіть хоча б одну правку: клацніть на текст у перегляді, "
-                             "змініть його і натисніть «Застосувати».")
+                             "змініть його і натисніть «Застосувати», додайте текст або намалюйте фігуру.")
         return {"edits": [dict(e) for e in self.edits]}
 
     def run(self, ctx):

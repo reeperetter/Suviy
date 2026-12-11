@@ -8,6 +8,18 @@ import copy
 HISTORY_LIMIT = 100
 
 
+def remap_points(points, old_bbox, new_bbox):
+    """Афінно переносить точки з однієї рамки в іншу (масштаб і зсув)."""
+    ox0, oy0, ox1, oy1 = old_bbox
+    nx0, ny0, nx1, ny1 = new_bbox
+    ow, oh = (ox1 - ox0) or 1e-6, (oy1 - oy0) or 1e-6
+    return [(nx0 + (x - ox0) / ow * (nx1 - nx0), ny0 + (y - oy0) / oh * (ny1 - ny0)) for x, y in points]
+
+
+def is_shape(edit):
+    return edit.get("kind", "text") != "text"
+
+
 class EditSession:
     def __init__(self):
         self.edits = []
@@ -65,9 +77,18 @@ class EditSession:
         self.edits[index] = edit
 
     def set_geometry(self, index, bbox):
-        """Нове місце розташування (переміщення/зміна розміру); src лишається."""
+        """Нове місце розташування (переміщення/зміна розміру); src лишається. Точки
+        фігур (олівець, лінія, стрілка) переносяться разом із рамкою."""
         self._push()
-        self.edits[index] = dict(self.edits[index], bbox=tuple(float(v) for v in bbox))
+        old = self.edits[index]
+        new = dict(old, bbox=tuple(float(v) for v in bbox))
+        if old.get("points"):
+            new["points"] = remap_points(old["points"], old["bbox"], new["bbox"])
+        self.edits[index] = new
+
+    def update(self, index, **fields):
+        self._push()
+        self.edits[index] = dict(self.edits[index], **fields)
 
     def remove(self, index):
         """Прибирає правку: на сторінці знову оригінальний текст."""

@@ -914,3 +914,107 @@ def test_editor_new_text_on_rotated_page_is_upright(qapp, tmp_path):
     page.preview.place_requested.emit(0.3, 0.3)
     ln = act.work[0].get_text("dict")["blocks"][0]["lines"][0]
     assert ln["dir"] == (0.0, -1.0)            # на сторінці з поворотом 90° текст у вигляді рівний
+
+
+def test_shapes_render_and_model_remaps_points():
+    from modules.workspace import ops
+    from modules.workspace.editor_model import EditSession, remap_points
+    d = pymupdf.open()
+    pg = d.new_page(width=300, height=200)
+    shapes = [("line", [(20, 20), (120, 40)]), ("arrow", [(20, 60), (120, 100)]),
+              ("pen", [(150, 20), (170, 50), (200, 30)]), ("marker", [(20, 150), (200, 150)])]
+    edits = []
+    for sh, pts in shapes:
+        edits.append({"kind": "shape", "shape": sh, "page": 0, "src": None, "color": (1, 0, 0),
+                      "width": 14 if sh == "marker" else 3, "fill": None, "opacity": 0.35 if sh == "marker" else 1,
+                      "points": pts, "bbox": ops.shape_bbox(pts, 3)})
+    edits.append({"kind": "shape", "shape": "rect", "page": 0, "src": None, "color": (0, 0, 1), "width": 2,
+                  "fill": (0.8, 0.9, 1), "opacity": 1, "bbox": (150, 100, 250, 160)})
+    edits.append({"kind": "shape", "shape": "ellipse", "page": 0, "src": None, "color": (0, 0, 1), "width": 2,
+                  "fill": None, "opacity": 1, "bbox": (200, 60, 280, 120)})
+    ops.apply_text_edits(d, edits)
+    pix = pg.get_pixmap(dpi=72)
+    assert pix.pixel(70, 30)[0] > 200 and pix.pixel(70, 30)[1] < 80          # червона лінія
+    assert pix.pixel(200, 130) == (204, 229, 255)                             # заливка прямокутника
+    assert pix.pixel(100, 150) != (255, 255, 255)                             # напівпрозорий маркер
+    assert len(pg.get_drawings()) >= 6
+    # геометрія: точки переносяться разом із рамкою
+    assert remap_points([(0, 0), (10, 10)], (0, 0, 10, 10), (100, 100, 120, 130)) == [(100, 100), (120, 130)]
+    s = EditSession()
+    i = s.add(edits[0])
+    s.set_geometry(i, (50, 50, 250, 90))
+    x, y = s.edits[i]["points"][0]
+    assert abs(x - 50 - (20 - edits[0]["bbox"][0]) * 200 / (edits[0]["bbox"][2] - edits[0]["bbox"][0])) < 1e-6
+    s.undo()
+    assert s.edits[0]["points"] == edits[0]["points"]
+
+
+def test_preview_draws_shape_by_mouse(qapp, tmp_path):
+    from PyQt5 import QtCore, QtGui
+    from modules.workspace.files import probe
+    from modules.workspace.preview import PagePreview
+    pv = PagePreview()
+    pv.resize(500, 450)
+    pv.show()
+    pv.show_file(probe(make_pdf(tmp_path / "p.pdf", 1, "Hi")))
+    qapp.processEvents()
+    got = []
+    pv.shape_finished.connect(lambda t, pts: got.append((t, pts)))
+    pv.set_draw_tool("rect", (QtGui.QColor("red"), 2.0, None, 1.0))
+    view = pv.view
+    pr = view._pix_rect()
+    a = QtCore.QPoint(int(pr.x() + pr.width() * 0.2), int(pr.y() + pr.height() * 0.2))
+    b = QtCore.QPoint(int(pr.x() + pr.width() * 0.6), int(pr.y() + pr.height() * 0.5))
+    QtTest.QTest.mousePress(view, QtCore.Qt.LeftButton, pos=a)
+    QtWidgets.QApplication.sendEvent(view, QtGui.QMouseEvent(
+        QtCore.QEvent.MouseMove, QtCore.QPointF(b), QtCore.Qt.NoButton, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier))
+    QtTest.QTest.mouseRelease(view, QtCore.Qt.LeftButton, pos=b)
+    assert len(got) == 1 and got[0][0] == "rect"
+    (x0, _y0), (x1, y1) = got[0][1][0], got[0][1][-1]
+    assert abs(x0 - 0.2) < 0.02 and abs(x1 - 0.6) < 0.02 and abs(y1 - 0.5) < 0.02
+    QtTest.QTest.mouseClick(view, QtCore.Qt.LeftButton, pos=a)                 # клік без руху - нічого не малює
+    assert len(got) == 1
+    pv.close()
+
+
+def test_editor_draw_select_restyle_delete(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "d.pdf")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    act.tool_buttons["arrow"].click()
+    assert act.tool == "arrow" and page.preview.view.draw_tool == "arrow"
+    page.preview.shape_finished.emit("arrow", [(0.2, 0.2), (0.3, 0.25), (0.6, 0.4)])
+    assert len(act.edits) == 1 and act.edits[0]["shape"] == "arrow" and len(act.edits[0]["points"]) == 2
+    assert act.sel_edit == 0 and not act.btn_apply.isEnabled()                # вибрано фігуру, текстові поля вимкнені
+    assert page.preview.view.outlines == [False]                              # фігури без пунктирної рамки
+    assert len(act.work[0].get_drawings()) >= 1
+    # зміна товщини й кольору вибраної фігури (в режимі «Вибір»)
+    act.tool_buttons["select"].click()
+    page.preview.object_selected.emit(0)
+    act.width_spin.setValue(6.0)
+    assert act.edits[0]["width"] == 6.0
+    act.stroke = (0.0, 0.5, 0.0)
+    act._style_changed()
+    assert act.edits[0]["color"] == (0.0, 0.5, 0.0)
+    # прямокутник із заливкою
+    act.tool_buttons["rect"].click()
+    assert act.sel_edit == -1                                                 # у режимі малювання вибір знято
+    act.fill_check.setChecked(True)
+    page.preview.shape_finished.emit("rect", [(0.1, 0.5), (0.4, 0.8)])
+    assert act.edits[1]["shape"] == "rect" and act.edits[1]["fill"] is not None
+    # переміщення фігури, undo, delete
+    act.tool_buttons["select"].click()
+    x0, y0, x1, y1 = act.edits[1]["bbox"]
+    page.preview.object_moved.emit(act.obj_map.index(1), (0.2, 0.5, 0.5, 0.8))
+    assert abs(act.edits[1]["bbox"][0] - 80) < 0.5                            # 0.2 * 400
+    act.undo_last()
+    assert abs(act.edits[1]["bbox"][0] - x0) < 0.01
+    page.preview.object_selected.emit(act.obj_map.index(1))
+    act.delete_selected()
+    assert len(act.edits) == 1
+    assert "Hello old world" in act.work[0].get_text()                        # текст сторінки не постраждав
+    out = tmp_path / "shapes_saved.pdf"
+    ops_mod = __import__("modules.workspace.ops", fromlist=["x"])
+    ops_mod.edit_pdf(act.src, str(out), act.edits)                            # збереження: фігури потрапляють у файл
+    with pymupdf.open(out) as saved:
+        assert saved[0].get_drawings() and "Hello old world" in saved[0].get_text()

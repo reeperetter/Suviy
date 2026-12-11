@@ -318,9 +318,60 @@ def apply_text_edit(page, edit):
     _insert_fitted(page, box, text, size, kw, color, edit.get("align", 0), rotate, others)
 
 
+SHAPES = ("pen", "marker", "line", "arrow", "rect", "ellipse")
+
+
+def shape_bbox(points, width):
+    """Рамка фігури за її точками з запасом на товщину (щоб було за що ухопитись)."""
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    pad = max(width / 2, 3.0)
+    return (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
+
+
+def apply_shape(page, e):
+    """Малює фігуру-правку на сторінці (координати - неповернутої сторінки)."""
+    kind = e["shape"]
+    color = tuple(e.get("color", (0, 0, 0)))
+    width = float(e.get("width", 2.0))
+    fill = e.get("fill")
+    op = float(e.get("opacity", 1.0))
+    common = dict(color=color, width=width, stroke_opacity=op, overlay=True)
+    if kind in ("rect", "ellipse"):
+        r = pymupdf.Rect(e["bbox"])
+        pad = width / 2
+        r = pymupdf.Rect(r.x0 + pad, r.y0 + pad, r.x1 - pad, r.y1 - pad)
+        if r.is_empty:
+            return
+        kw = dict(common, fill=tuple(fill) if fill else None, fill_opacity=op)
+        (page.draw_rect if kind == "rect" else page.draw_oval)(r, **kw)
+        return
+    pts = [pymupdf.Point(*p) for p in e["points"]]
+    if len(pts) < 2:
+        return
+    if kind in ("pen", "marker"):
+        page.draw_polyline(pts, lineCap=1, lineJoin=1, closePath=False, **common)
+        return
+    a, b = pts[0], pts[-1]
+    if kind == "line":
+        page.draw_line(a, b, lineCap=1, **common)
+        return
+    # стрілка: лінія + заповнений наконечник
+    import math
+    ang = math.atan2(b.y - a.y, b.x - a.x)
+    head = max(8.0, width * 4.0)
+    left = pymupdf.Point(b.x - head * math.cos(ang - 0.45), b.y - head * math.sin(ang - 0.45))
+    right = pymupdf.Point(b.x - head * math.cos(ang + 0.45), b.y - head * math.sin(ang + 0.45))
+    base = pymupdf.Point((left.x + right.x) / 2, (left.y + right.y) / 2)
+    page.draw_line(a, base, lineCap=1, **common)
+    page.draw_polyline([b, left, right], fill=color, closePath=True, fill_opacity=op, **common)
+
+
 def apply_text_edits(doc, edits):
     for e in edits:
-        apply_text_edit(doc[e["page"]], e)
+        if e.get("kind", "text") == "text":
+            apply_text_edit(doc[e["page"]], e)
+        else:
+            apply_shape(doc[e["page"]], e)
 
 
 def edit_pdf(src, out_path, edits):

@@ -36,6 +36,7 @@ class _PageLabel(QtWidgets.QLabel):
     object_clicked = QtCore.pyqtSignal(int)     # індекс вибраного об'єкта (правки)
     object_changed = QtCore.pyqtSignal(int, object)   # індекс, нова рамка (частки сторінки: l, t, r, b)
     place_clicked = QtCore.pyqtSignal(float, float)   # клік у режимі розміщення (частки сторінки)
+    shape_drawn = QtCore.pyqtSignal(str, object)      # інструмент, список точок (частки сторінки)
     HANDLE = 8
 
     def __init__(self, parent=None):
@@ -55,6 +56,11 @@ class _PageLabel(QtWidgets.QLabel):
         self._obj_drag = None    # (режим, початкова точка, початкова рамка, індекс)
         self.obj_live = None     # рамка об'єкта під час перетягування
         self.place_enabled = False
+        self.draw_tool = None            # pen|marker|line|arrow|rect|ellipse або None
+        self.draw_style = (QtGui.QColor("#e00000"), 2.0, None, 1.0)   # колір, товщина (pt), заливка, прозорість
+        self.px_per_pt = 1.0
+        self._drawing = None             # [(x, y) у частках] під час малювання
+        self.outlines = []               # чи малювати пунктирну рамку об'єкта
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.ClickFocus)
 
@@ -69,9 +75,38 @@ class _PageLabel(QtWidgets.QLabel):
             self.regions, self.region_sel, self._hover = [], -1, -1
         self.update()
 
-    def set_objects(self, objects, selected=-1):
+    def set_objects(self, objects, selected=-1, outlines=None):
         self.objects, self.obj_sel, self.obj_live, self._obj_drag = list(objects), selected, None, None
+        self.outlines = list(outlines) if outlines is not None else [True] * len(self.objects)
         self.update()
+
+    def set_draw_tool(self, tool):
+        self.draw_tool = tool
+        self._drawing = None
+        self.setCursor(QtCore.Qt.CrossCursor if tool else QtCore.Qt.OpenHandCursor)
+        self.update()
+
+    def _paint_drawing(self):
+        pts = [self._to_px(QtCore.QRectF(x, y, 0, 0)).topLeft() for x, y in self._drawing]
+        color, width, fill, opacity = self.draw_style
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        c = QtGui.QColor(color)
+        c.setAlphaF(opacity)
+        pen = QtGui.QPen(c, max(1.0, width * self.px_per_pt), QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
+        p.setPen(pen)
+        tool = self.draw_tool
+        if tool in ("pen", "marker"):
+            p.drawPolyline(QtGui.QPolygonF(pts))
+        elif tool in ("line", "arrow") and len(pts) >= 2:
+            p.drawLine(pts[0], pts[-1])
+        elif tool in ("rect", "ellipse") and len(pts) >= 2:
+            if fill is not None:
+                f = QtGui.QColor(fill)
+                f.setAlphaF(opacity)
+                p.setBrush(f)
+            r = QtCore.QRectF(pts[0], pts[-1]).normalized()
+            (p.drawRect if tool == "rect" else p.drawEllipse)(r)
 
     def _obj_px(self, i):
         f = self.obj_live if (self._obj_drag and self._obj_drag[3] == i and self.obj_live is not None) \
@@ -105,6 +140,8 @@ class _PageLabel(QtWidgets.QLabel):
         p = QtGui.QPainter(self)
         for i in range(len(self.objects)):
             fr = self._obj_px(i)
+            if i != self.obj_sel and not self.outlines[i]:
+                continue
             if i == self.obj_sel:
                 p.setPen(QtGui.QPen(QtGui.QColor("#d2691e"), 2))
                 p.setBrush(QtGui.QColor(210, 105, 30, 35))
@@ -189,6 +226,8 @@ class _PageLabel(QtWidgets.QLabel):
             self._paint_regions()
         if self.pick_enabled and self.objects:
             self._paint_objects()
+        if self._drawing:
+            self._paint_drawing()
         if not (self.crop_enabled and self.frame is not None):
             return
         p = QtGui.QPainter(self)
@@ -244,6 +283,11 @@ class _PageLabel(QtWidgets.QLabel):
         self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.OpenHandCursor)
 
     def mousePressEvent(self, e):
+        if self.draw_tool and e.button() == QtCore.Qt.LeftButton and not self._pix_rect().isEmpty():
+            pt = self._to_frac(QtCore.QPointF(e.pos()))
+            self._drawing = [(pt.x(), pt.y())]
+            self.update()
+            return
         if self.place_enabled and e.button() == QtCore.Qt.LeftButton and not self._pix_rect().isEmpty():
             pt = self._to_frac(QtCore.QPointF(e.pos()))
             self.place_clicked.emit(pt.x(), pt.y())
@@ -278,6 +322,17 @@ class _PageLabel(QtWidgets.QLabel):
             self._drag = (mode, self._to_frac(pos), QtCore.QRectF(self.frame))
 
     def mouseMoveEvent(self, e):
+        if self._drawing is not None:
+            pt = self._to_frac(QtCore.QPointF(e.pos()))
+            pt = (min(max(pt.x(), 0.0), 1.0), min(max(pt.y(), 0.0), 1.0))
+            if self.draw_tool in ("pen", "marker"):
+                lx, ly = self._drawing[-1]
+                if abs(pt[0] - lx) + abs(pt[1] - ly) > 0.0015:
+                    self._drawing.append(pt)
+            else:
+                self._drawing = [self._drawing[0], pt]
+            self.update()
+            return
         if self._obj_drag is not None:
             mode, start, orig, _idx = self._obj_drag
             cur = self._to_frac(QtCore.QPointF(e.pos()))
@@ -358,6 +413,13 @@ class _PageLabel(QtWidgets.QLabel):
         self.update()
 
     def mouseReleaseEvent(self, e):
+        if self._drawing is not None and e.button() == QtCore.Qt.LeftButton:
+            pts, self._drawing = self._drawing, None
+            self.update()
+            span = max((abs(x - pts[0][0]) + abs(y - pts[0][1]) for x, y in pts), default=0)
+            if len(pts) >= 2 and span > 0.003:
+                self.shape_drawn.emit(self.draw_tool, pts)
+            return
         if self._obj_drag is not None and e.button() == QtCore.Qt.LeftButton:
             idx, live, moved = self._obj_drag[3], self.obj_live, self._moved
             self._obj_drag, self.obj_live = None, None
@@ -399,6 +461,7 @@ class PagePreview(QtWidgets.QWidget):
     object_selected = QtCore.pyqtSignal(int)
     object_moved = QtCore.pyqtSignal(int, object)
     place_requested = QtCore.pyqtSignal(float, float)
+    shape_finished = QtCore.pyqtSignal(str, object)
     MIN_SCALE, MAX_SCALE = 0.1, 8.0
     MAX_PIXELS = 16_000_000          # обмеження пам'яті при великому збільшенні
     PDF_UNIT = 96 / 72               # «100%» = розмір на екрані при 96 dpi
@@ -429,6 +492,7 @@ class PagePreview(QtWidgets.QWidget):
         self.view.object_clicked.connect(self.object_selected.emit)
         self.view.object_changed.connect(self.object_moved.emit)
         self.view.place_clicked.connect(self.place_requested.emit)
+        self.view.shape_drawn.connect(self.shape_finished.emit)
         self._ext_doc = False        # документ належить дії (не закривати тут)
         self.scroll = _Scroll()
         self.scroll.setWidgetResizable(False)
@@ -570,14 +634,19 @@ class PagePreview(QtWidgets.QWidget):
                                              (x1 - x0) / w, (y1 - y0) / h)
                                for (x0, y0, x1, y1) in rects], selected)
 
-    def set_objects(self, rects, selected=-1):
+    def set_draw_tool(self, tool, style=None):
+        if style is not None:
+            self.view.draw_style = style
+        self.view.set_draw_tool(tool)
+
+    def set_objects(self, rects, selected=-1, outlines=None):
         """rects - прямокутники об'єктів-правок у координатах поточної (повернутої) сторінки."""
         if self._doc is None or not len(self._doc):
             return self.view.set_objects([], -1)
         r = self._doc[self.page].rect
         w, h = max(r.width, 1e-6), max(r.height, 1e-6)
         self.view.set_objects([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
-                               for (x0, y0, x1, y1) in rects], selected)
+                               for (x0, y0, x1, y1) in rects], selected, outlines)
 
     def frac_to_page(self, frac):
         """Частки перегляду (l, t, r, b) -> координати поточної (повернутої) сторінки."""
@@ -723,6 +792,7 @@ class PagePreview(QtWidgets.QWidget):
             self.scale = self._clamp_scale(fit, bw, bh)
         scale = self._clamp_scale(self.scale, bw, bh)
         self.scale = scale
+        self.view.px_per_pt = scale
         pix = None
         if self._doc is not None:
             m = pymupdf.Matrix(scale, scale).prerotate(self.rotation)

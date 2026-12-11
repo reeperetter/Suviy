@@ -426,11 +426,132 @@ def apply_shape(page, e):
     page.draw_polyline([b, left, right], fill=color, closePath=True, fill_opacity=op, **common)
 
 
+MARKUP_STYLES = ("highlight", "underline", "strike")
+PAGENUM_POSITIONS = ("bottom_center", "bottom_right", "bottom_left", "top_center", "top_right", "top_left")
+
+
+def apply_markup(page, e):
+    """Виділення / підкреслення / закреслення тексту в області e['bbox'] (справжня анотація PDF).
+    Якщо в області немає тексту - малюється проста смуга."""
+    rect = pymupdf.Rect(e["bbox"])
+    style = e.get("style", "highlight")
+    color = tuple(e.get("color", (1.0, 0.9, 0.0)))
+    lines = {}
+    for w in page.get_text("words", clip=rect):
+        lines.setdefault((w[5], w[6]), []).append(pymupdf.Rect(w[:4]))
+    quads = []
+    for rs in lines.values():
+        r = rs[0]
+        for x in rs[1:]:
+            r |= x
+        quads.append(r.quad)
+    if quads:
+        add = {"highlight": page.add_highlight_annot, "underline": page.add_underline_annot,
+               "strike": page.add_strikeout_annot}[style]
+        annot = add(quads=quads)
+        annot.set_colors(stroke=color)
+        annot.update()
+        return
+    if style == "highlight":
+        page.draw_rect(rect, color=None, fill=color, fill_opacity=0.4, overlay=True)
+    else:
+        y = rect.y1 if style == "underline" else (rect.y0 + rect.y1) / 2
+        page.draw_line((rect.x0, y), (rect.x1, y), color=color, width=1.2, overlay=True)
+
+
+def apply_note(page, e):
+    """Нотатка-«стікер» з текстом e['text'] у лівому верхньому куті рамки."""
+    x0, y0 = e["bbox"][0], e["bbox"][1]
+    annot = page.add_text_annot((x0, y0), e.get("text", ""), icon="Note")
+    annot.set_colors(stroke=tuple(e.get("color", (1.0, 0.85, 0.2))))
+    annot.update()
+
+
+def _font_for(family, bold, italic, text):
+    kw = font_kwargs(family, bold, italic, text)
+    if "fontfile" in kw:
+        return pymupdf.Font(fontfile=kw["fontfile"])
+    return pymupdf.Font(fontname=kw["fontname"])
+
+
+def apply_watermark(doc, e):
+    """Діагональний напівпрозорий текст по центру кожної (або вибраних) сторінки."""
+    text = (e.get("text") or "").strip()
+    if not text:
+        return
+    pages = e.get("pages") or range(len(doc))
+    font = _font_for(e.get("family", "sans"), e.get("bold", True), False, text)
+    color = tuple(e.get("color", (0.6, 0.6, 0.6)))
+    angle = float(e.get("angle", 45.0))
+    for pno in pages:
+        if not 0 <= pno < len(doc):
+            continue
+        page = doc[pno]
+        r = page.rect * page.derotation_matrix                # неповернуті координати
+        size = float(e.get("size", 72.0))
+        length = font.text_length(text, fontsize=size) or 1.0
+        limit = (r.width ** 2 + r.height ** 2) ** 0.5 * 0.85
+        if length > limit:
+            size *= limit / length
+            length = limit
+        cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+        tw = pymupdf.TextWriter(page.rect)
+        tw.append((cx - length / 2, cy + size * 0.3), text, font=font, fontsize=size)
+        visual = angle + page.rotation                           # кут на екрані (проти годинникової) + поворот сторінки
+        tw.write_text(page, color=color, opacity=float(e.get("opacity", 0.25)),
+                      morph=(pymupdf.Point(cx, cy), pymupdf.Matrix(visual)), overlay=True)
+
+
+def pagenum_text(fmt, n, total):
+    return fmt.replace("{n}", str(n)).replace("{N}", str(total))
+
+
+def apply_pagenum(doc, e):
+    """Нумерація сторінок: формат fmt з {n} (номер) і {N} (всього), позиція pos, start, skip_first."""
+    total = len(doc)
+    size = float(e.get("size", 10.0))
+    margin = float(e.get("margin", 24.0))
+    pos = e.get("pos", "bottom_center")
+    start = int(e.get("start", 1))
+    skip = 1 if e.get("skip_first") else 0
+    for pno in range(skip, total):
+        page = doc[pno]
+        n = start + pno - skip
+        text = pagenum_text(e.get("fmt", "{n}"), n, total - skip + start - 1)
+        v = page.rect
+        w, h = min(160.0, v.width * 0.5), size * 1.5
+        if pos.endswith("center"):
+            x0 = (v.x0 + v.x1) / 2 - w / 2
+            align = 1
+        elif pos.endswith("right"):
+            x0 = v.x1 - margin - w
+            align = 2
+        else:
+            x0 = v.x0 + margin
+            align = 0
+        y0 = v.y1 - margin - h if pos.startswith("bottom") else v.y0 + margin
+        view = pymupdf.Rect(x0, y0, x0 + w, y0 + h)
+        apply_text_edit(page, {
+            "page": pno, "bbox": tuple(view * page.derotation_matrix), "src": None, "text": text, "size": size,
+            "family": e.get("family", "sans"), "bold": False, "italic": False,
+            "color": tuple(e.get("color", (0.0, 0.0, 0.0))), "align": align, "rotate": page.rotation % 360})
+
+
 def apply_text_edits(doc, edits):
     for e in edits:
         kind = e.get("kind", "text")
+        if kind == "watermark":
+            apply_watermark(doc, e)
+            continue
+        if kind == "pagenum":
+            apply_pagenum(doc, e)
+            continue
         page = doc[e["page"]]
-        if kind == "text":
+        if kind == "markup":
+            apply_markup(page, e)
+        elif kind == "note":
+            apply_note(page, e)
+        elif kind == "text":
             apply_text_edit(page, e)
         elif kind == "shape":
             apply_shape(page, e)

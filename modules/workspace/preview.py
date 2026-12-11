@@ -100,12 +100,14 @@ class _PageLabel(QtWidgets.QLabel):
             p.drawPolyline(QtGui.QPolygonF(pts))
         elif tool in ("line", "arrow") and len(pts) >= 2:
             p.drawLine(pts[0], pts[-1])
-        elif tool in ("rect", "ellipse", "erase") and len(pts) >= 2:
-            if tool == "erase":
+        elif tool in ("rect", "ellipse", "erase", "highlight", "underline", "strike", "note") and len(pts) >= 2:
+            if tool not in ("rect", "ellipse"):
                 pen.setStyle(QtCore.Qt.DashLine)
                 pen.setWidthF(1.5)
                 p.setPen(pen)
                 fill = QtGui.QColor(255, 255, 255, 90)
+                if tool == "highlight":
+                    fill = QtGui.QColor(255, 230, 0, 110)
                 opacity = 1.0
             if fill is not None:
                 f = QtGui.QColor(fill)

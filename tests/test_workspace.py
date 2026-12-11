@@ -1062,3 +1062,46 @@ def test_editor_erase_image_clipboard(qapp, tmp_path):
     __import__("modules.workspace.ops", fromlist=["x"]).edit_pdf(act.src, str(out_pdf), act.edits)
     with pymupdf.open(out_pdf) as saved:
         assert saved[0].get_images() and "Вставлений" in saved[0].get_text()
+
+
+def test_editor_markup_note_watermark_pagenum(qapp, tmp_path, monkeypatch):
+    from PyQt5 import QtWidgets
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "m.pdf", 3, "Hello old world")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    act.tool_buttons["highlight"].click()
+    page.preview.shape_finished.emit("highlight", [(0.0, 0.0), (1.0, 0.5)])
+    assert act.edits[0]["kind"] == "markup" and act.edits[0]["style"] == "highlight"
+    assert [a.type[1] for a in act.work[0].annots()] == ["Highlight"]
+    act.tool_buttons["note"].click()
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getMultiLineText", lambda *a, **k: ("Моя нотатка", True))
+    page.preview.shape_finished.emit("note", [(0.5, 0.6), (0.6, 0.7)])
+    assert act.edits[-1]["kind"] == "note" and act.edits[-1]["text"] == "Моя нотатка"
+    assert "Text" in [a.type[1] for a in act.work[0].annots()]
+    # зміна кольору вибраної анотації
+    act.tool_buttons["select"].click()
+    page.preview.object_selected.emit(act.obj_map.index(len(act.edits) - 1))
+    act.stroke = (0.0, 0.6, 0.0)
+    act._style_changed()
+    assert act.edits[-1]["color"] == (0.0, 0.6, 0.0)
+    # водяний знак і нумерація - одним кроком, не вибираються об'єктами
+    n = len(act.edits)
+    act.edit_global("watermark", {"text": "ЧЕРНЕТКА", "size": 60.0, "opacity": 0.3, "angle": 45.0,
+                                  "color": (0.5, 0.5, 0.5), "family": "sans", "bold": True})
+    act.edit_global("pagenum", {"pos": "bottom_right", "fmt": "{n} з {N}", "start": 1, "size": 10.0,
+                                "color": (0.0, 0.0, 0.0), "skip_first": False})
+    assert len(act.edits) == n + 2 and all(i < n for i in act.obj_map)
+    for pno in range(3):
+        t = act.work[pno].get_text()
+        assert "ЧЕРНЕТКА" in t and f"{pno + 1} з 3" in t
+    act.edit_global("watermark", {"text": "ІНШЕ", "size": 60.0, "opacity": 0.3, "angle": 0.0,
+                                  "color": (0.5, 0.5, 0.5), "family": "sans", "bold": True})
+    assert len(act.edits) == n + 2 and "ІНШЕ" in act.work[1].get_text()           # замінює, а не дублює
+    act.edit_global("pagenum", "remove")
+    assert "1 з 3" not in act.work[0].get_text()
+    act.undo_last()
+    assert "1 з 3" in act.work[0].get_text()
+    out = tmp_path / "m_saved.pdf"
+    __import__("modules.workspace.ops", fromlist=["x"]).edit_pdf(act.src, str(out), act.edits)
+    with pymupdf.open(out) as saved:
+        assert len(saved) == 3 and "ІНШЕ" in saved[2].get_text() and list(saved[0].annots())

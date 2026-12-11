@@ -24,7 +24,7 @@ from modules.pdf_convert import converters as cv
 from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
 from modules.workspace import fonts, ops, printing
-from modules.workspace.editor_model import EditSession, is_shape, is_text, kind_of
+from modules.workspace.editor_model import EditSession, is_global, is_shape, is_text, kind_of
 from ui_icons import set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
@@ -983,6 +983,18 @@ class EditTextAction(Action):
         irow.addWidget(self.btn_image)
         irow.addWidget(self.btn_sign)
         lay.addLayout(irow)
+        drow = QtWidgets.QHBoxLayout()
+        self.btn_wm = QtWidgets.QPushButton("Водяний знак…")
+        self.btn_wm.setObjectName("BtnSecondary")
+        self.btn_wm.setToolTip("Діагональний напівпрозорий напис на всіх сторінках")
+        self.btn_wm.clicked.connect(lambda: self.edit_global("watermark"))
+        self.btn_num = QtWidgets.QPushButton("Нумерація…")
+        self.btn_num.setObjectName("BtnSecondary")
+        self.btn_num.setToolTip("Номери сторінок: позиція, формат, початковий номер")
+        self.btn_num.clicked.connect(lambda: self.edit_global("pagenum"))
+        drow.addWidget(self.btn_wm)
+        drow.addWidget(self.btn_num)
+        lay.addLayout(drow)
         crow = QtWidgets.QHBoxLayout()
         self.clip_buttons = {}
         for key, label, tip, slot in (
@@ -1097,8 +1109,12 @@ class EditTextAction(Action):
 
     # --- малювання -------------------------------------------------------------
     TOOLS = (("select", "Вибір"), ("pen", "Олівець"), ("line", "Лінія"), ("arrow", "Стрілка"),
-             ("rect", "Прямокутник"), ("ellipse", "Еліпс"), ("marker", "Маркер"), ("erase", "Гумка"))
-    DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0), "erase": ((0.88, 0.0, 0.0), 1.0)}
+             ("rect", "Прямокутник"), ("ellipse", "Еліпс"), ("marker", "Маркер"), ("erase", "Гумка"),
+             ("highlight", "Виділення"), ("underline", "Підкреслення"), ("strike", "Закреслення"),
+             ("note", "Нотатка"))
+    DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0), "erase": ((0.88, 0.0, 0.0), 1.0),
+                     "highlight": ((1.0, 0.9, 0.0), 1.0), "underline": ((0.88, 0.0, 0.0), 1.0),
+                     "strike": ((0.88, 0.0, 0.0), 1.0), "note": ((1.0, 0.85, 0.2), 1.0)}
     CLIP_MIME = "application/x-suviy-edits"
 
     def _build_draw_tools(self, lay):
@@ -1116,7 +1132,11 @@ class EditTextAction(Action):
             b.setCheckable(True)
             b.setToolTip({"select": "Вибір і редагування тексту",
                           "erase": "Гумка: обведіть область - текст, картинки й лінії в ній зникнуть. "
-                                   "Для скану місце зафарбується кольором фону (або вашим, якщо ввімкнено «Заливка»)."
+                                   "Для скану місце зафарбується кольором фону (або вашим, якщо ввімкнено «Заливка»).",
+                          "highlight": "Обведіть текст - він буде виділений кольором (справжня анотація PDF)",
+                          "underline": "Обведіть текст - він буде підкреслений",
+                          "strike": "Обведіть текст - він буде закреслений",
+                          "note": "Потягніть мишею там, де має бути нотатка, і введіть її текст"
                           }.get(key, "Малювання: потягніть мишею по сторінці"))
             self.tool_group.addButton(b)
             self.tool_buttons[key] = b
@@ -1160,8 +1180,8 @@ class EditTextAction(Action):
 
     def _style_tuple(self):
         fill = QtGui.QColor.fromRgbF(*self.fill) if self.fill_check.isChecked() and self.tool in ("rect", "ellipse") else None
-        if self.tool == "erase":
-            return (QtGui.QColor(224, 0, 0), 1.0, None, 1.0)
+        if self.tool in ("erase", "highlight", "underline", "strike", "note"):
+            return (QtGui.QColor(*(round(v * 255) for v in self.stroke)), 1.0, None, 1.0)
         return (QtGui.QColor.fromRgbF(*self.stroke), float(self.width_spin.value()), fill, self._opacity())
 
     def _set_tool(self, key):
@@ -1205,6 +1225,13 @@ class EditTextAction(Action):
             return
         if self.preview is not None and self.tool != "select":
             self.preview.set_draw_tool(self.tool, self._style_tuple())
+        if self.tool == "select" and self.work is not None and 0 <= self.sel_edit < len(self.edits) \
+                and kind_of(self.edits[self.sel_edit]) in ("markup", "note"):
+            before = self.session.snapshot()
+            idx = self.sel_edit
+            self.session.update(idx, color=tuple(self.stroke))
+            self._commit_or_rollback(before, idx)
+            return
         if self.tool != "select" or self.work is None or self.sel_edit < 0 \
                 or not is_shape(self.session.edits[self.sel_edit]):
             return
@@ -1229,6 +1256,24 @@ class EditTextAction(Action):
         for x, y in pts:
             vx, vy = self.preview.frac_to_page((x, y, x, y))[:2]
             pg.append(tuple(pymupdf.Point(vx, vy) * page.derotation_matrix))
+        if tool in ("highlight", "underline", "strike", "note"):
+            xs, ys = [p[0] for p in (pg[0], pg[-1])], [p[1] for p in (pg[0], pg[-1])]
+            if tool == "note":
+                text, ok = QtWidgets.QInputDialog.getMultiLineText(self.btn_note_dummy(), "Нотатка", "Текст нотатки:")
+                if not ok or not text.strip():
+                    return
+                e = {"kind": "note", "page": pno, "src": None, "color": tuple(self.stroke), "text": text.strip(),
+                     "bbox": (xs[0], ys[0], xs[0] + 22.0, ys[0] + 22.0)}
+            else:
+                e = {"kind": "markup", "style": tool, "page": pno, "src": None, "color": tuple(self.stroke),
+                     "bbox": (min(xs), min(ys), max(xs), max(ys))}
+            before = self.session.snapshot()
+            idx = self.session.add(e)
+            if self._commit_or_rollback(before, idx) and idx in self.obj_map:
+                self.sel_edit = idx
+                self.preview.select_object(self.obj_map.index(idx))
+                self._after_edits_changed()
+            return
         if tool == "erase":
             xs, ys = [p[0] for p in (pg[0], pg[-1])], [p[1] for p in (pg[0], pg[-1])]
             e = {"kind": "erase", "page": pno, "src": None, "bbox": (min(xs), min(ys), max(xs), max(ys)),
@@ -1478,6 +1523,115 @@ class EditTextAction(Action):
             self._object_selected(self.obj_map.index(idx))
             self.preview.select_object(self.obj_map.index(idx))
 
+    # --- водяний знак і нумерація (діють на весь документ) -----------------------
+    def _global_index(self, kind):
+        for i, e in enumerate(self.edits):
+            if kind_of(e) == kind:
+                return i
+        return -1
+
+    def edit_global(self, kind, params=None):
+        """Діалог водяного знака / нумерації; params - готові значення (без діалогу, для тестів)."""
+        if self.work is None:
+            return
+        i = self._global_index(kind)
+        cur = self.edits[i] if i >= 0 else None
+        if params is None:
+            params = self._global_dialog(kind, cur)
+            if params is None:
+                return
+        before = self.session.snapshot()
+        if params == "remove":
+            if i < 0:
+                return
+            self.session.remove(i)
+        else:
+            e = dict(params, kind=kind, page=-1, bbox=(0.0, 0.0, 0.0, 0.0), src=None)
+            if i >= 0:
+                self.session.replace(i, e)
+            else:
+                self.session.add(e)
+        self._commit_or_rollback(before)
+
+    def _global_dialog(self, kind, cur):
+        dlg = QtWidgets.QDialog(self.btn_wm)
+        dlg.setWindowTitle("Водяний знак" if kind == "watermark" else "Нумерація сторінок")
+        form = QtWidgets.QFormLayout(dlg)
+        cur = cur or {}
+        color = [tuple(cur.get("color", (0.6, 0.6, 0.6) if kind == "watermark" else (0.0, 0.0, 0.0)))]
+        cbtn = QtWidgets.QPushButton("")
+        cbtn.setFixedWidth(40)
+        self._paint_swatch(cbtn, color[0])
+
+        def pick():
+            c = QtWidgets.QColorDialog.getColor(QtGui.QColor.fromRgbF(*color[0]), dlg, "Колір")
+            if c.isValid():
+                color[0] = (c.redF(), c.greenF(), c.blueF())
+                self._paint_swatch(cbtn, color[0])
+        cbtn.clicked.connect(pick)
+        size = QtWidgets.QDoubleSpinBox()
+        size.setRange(4, 300)
+        size.setSuffix(" pt")
+        if kind == "watermark":
+            text = QtWidgets.QLineEdit(cur.get("text", "ЧЕРНЕТКА"))
+            size.setValue(float(cur.get("size", 72.0)))
+            opacity = QtWidgets.QSpinBox()
+            opacity.setRange(5, 100)
+            opacity.setSuffix(" %")
+            opacity.setValue(round(float(cur.get("opacity", 0.25)) * 100))
+            angle = QtWidgets.QSpinBox()
+            angle.setRange(-90, 90)
+            angle.setSuffix("°")
+            angle.setValue(int(cur.get("angle", 45)))
+            form.addRow("Текст:", text)
+            form.addRow("Розмір:", size)
+            form.addRow("Прозорість:", opacity)
+            form.addRow("Кут:", angle)
+            form.addRow("Колір:", cbtn)
+        else:
+            pos = QtWidgets.QComboBox()
+            for k, t in (("bottom_center", "Внизу по центру"), ("bottom_right", "Внизу праворуч"),
+                         ("bottom_left", "Внизу ліворуч"), ("top_center", "Угорі по центру"),
+                         ("top_right", "Угорі праворуч"), ("top_left", "Угорі ліворуч")):
+                pos.addItem(t, k)
+            pos.setCurrentIndex(max(pos.findData(cur.get("pos", "bottom_center")), 0))
+            fmt = QtWidgets.QComboBox()
+            fmt.setEditable(True)
+            for f in ("{n}", "{n} з {N}", "- {n} -", "Сторінка {n}"):
+                fmt.addItem(f)
+            fmt.setCurrentText(cur.get("fmt", "{n}"))
+            start = QtWidgets.QSpinBox()
+            start.setRange(-999, 99999)
+            start.setValue(int(cur.get("start", 1)))
+            size.setValue(float(cur.get("size", 10.0)))
+            skip = QtWidgets.QCheckBox("Не нумерувати першу сторінку")
+            skip.setChecked(bool(cur.get("skip_first")))
+            form.addRow("Позиція:", pos)
+            form.addRow("Формат ({n} - номер, {N} - всього):", fmt)
+            form.addRow("Почати з:", start)
+            form.addRow("Розмір:", size)
+            form.addRow("Колір:", cbtn)
+            form.addRow(skip)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        if cur:
+            rm = bb.addButton("Прибрати", QtWidgets.QDialogButtonBox.DestructiveRole)
+            rm.clicked.connect(lambda: dlg.done(2))
+        form.addRow(bb)
+        res = dlg.exec_()
+        if res == 2:
+            return "remove"
+        if res != QtWidgets.QDialog.Accepted:
+            return None
+        if kind == "watermark":
+            if not text.text().strip():
+                return None
+            return {"text": text.text().strip(), "size": float(size.value()), "opacity": opacity.value() / 100.0,
+                    "angle": float(angle.value()), "color": color[0], "family": "sans", "bold": True}
+        return {"pos": pos.currentData(), "fmt": fmt.currentText() or "{n}", "start": start.value(),
+                "size": float(size.value()), "color": color[0], "skip_first": skip.isChecked()}
+
     def _after_edits_changed(self):
         if not hasattr(self, "btn_undo"):
             return
@@ -1503,11 +1657,13 @@ class EditTextAction(Action):
         rot = self.work[pno].rotation_matrix
         rects = []
         for i, e in self.session.on_page(pno):
+            if is_global(e):
+                continue
             self.obj_map.append(i)
             rects.append(tuple(pymupdf.Rect(e["bbox"]) * rot))
         sel = self.obj_map.index(selected_edit) if selected_edit in self.obj_map else -1
         self.sel_edit = selected_edit if sel >= 0 else -1
-        self.preview.set_objects(rects, sel, [kind_of(self.session.edits[i]) in ("text", "erase") for i in self.obj_map])
+        self.preview.set_objects(rects, sel, [kind_of(self.session.edits[i]) in ("text", "erase", "markup") for i in self.obj_map])
 
     def _reload_regions(self, *_):
         keep = self.sel_edit
@@ -1576,11 +1732,19 @@ class EditTextAction(Action):
         self._rebuild(keep_edit)
         return False
 
+    def btn_note_dummy(self):
+        return self.btn_image
+
     def _load_other(self, e):
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
                     self.italic, self.align, self.btn_apply):
             wdg.setEnabled(False)
-        if e.get("kind") == "erase":
+        if e.get("kind") in ("markup", "note"):
+            self.stroke = tuple(e.get("color", self.stroke))
+            self._paint_swatch(self.stroke_btn, self.stroke)
+            self.info.setText("Анотація: перетягніть, щоб перемістити; колір змінюйте кнопкою «Лінія»; "
+                              "Delete - видалити." + (f" Текст нотатки: {e.get('text', '')}" if e.get("kind") == "note" else ""))
+        elif e.get("kind") == "erase":
             self.info.setText("Гумка: область очищена. Перетягніть або змініть розмір рамки; "
                               "Delete або «Повернути оригінал» - повернути вміст.")
         else:

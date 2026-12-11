@@ -17,12 +17,19 @@ def remap_points(points, old_bbox, new_bbox):
 
 
 def kind_of(edit):
-    """text | shape | image | erase"""
+    """text | shape | image | erase | markup | note | watermark | pagenum"""
     return edit.get("kind", "text")
 
 
 def is_text(edit):
     return kind_of(edit) == "text"
+
+
+GLOBAL_KINDS = ("watermark", "pagenum")     # діють на багато сторінок, окремим об'єктом не вибираються
+
+
+def is_global(edit):
+    return kind_of(edit) in GLOBAL_KINDS
 
 
 def is_shape(edit):
@@ -79,6 +86,12 @@ class EditSession:
     def add(self, edit):
         self._push()
         self.edits.append(edit)
+        return len(self.edits) - 1
+
+    def add_many(self, edits):
+        """Додає кілька правок одним кроком історії."""
+        self._push()
+        self.edits.extend(edits)
         return len(self.edits) - 1
 
     def replace(self, index, edit):

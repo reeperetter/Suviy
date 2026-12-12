@@ -1137,3 +1137,26 @@ def test_theme_switch(qapp, tmp_path):
     finally:
         theme.set_theme(qapp, "light", save=False)
     assert theme.COLORS == theme.LIGHT_COLORS and theme.CATEGORY_COLORS == theme.LIGHT_CATEGORY
+
+
+def test_editor_search(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "s.pdf", 3, "alpha beta")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    act.search_edit.setText("beta")
+    assert len(act.matches) == 3 and act.search_label.text() == "1 / 3"
+    assert len(page.preview.view.found) == 1 and page.preview.view.found_cur == 0
+    act.search_step(1)
+    assert page.preview.page == 1 and act.search_label.text() == "2 / 3"
+    act.search_step(-1)
+    act.search_step(-1)                       # з першого - на останній (циклічно), сторінка 3
+    assert page.preview.page == 2 and act.search_label.text() == "3 / 3"
+    act.search_edit.setText("немає такого")
+    assert act.matches == [] and act.search_label.text() == "немає" and page.preview.view.found == []
+    # правка тексту оновлює пошук
+    act.search_edit.setText("alpha")
+    assert len(act.matches) == 3
+    act.tool_buttons["note"].click()
+    act.tool_buttons["select"].click()
+    page.action_buttons["print"].click()      # перемкнули дію: підсвітка зникає
+    assert page.preview.view.found == []

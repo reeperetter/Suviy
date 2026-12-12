@@ -60,6 +60,8 @@ class _PageLabel(QtWidgets.QLabel):
         self.draw_style = (QtGui.QColor("#e00000"), 2.0, None, 1.0)   # колір, товщина (pt), заливка, прозорість
         self.px_per_pt = 1.0
         self._drawing = None             # [(x, y) у частках] під час малювання
+        self.found = []                  # QRectF у частках: знайдені фрагменти тексту (пошук)
+        self.found_cur = -1
         self.outlines = []               # чи малювати пунктирну рамку об'єкта
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.ClickFocus)
@@ -79,6 +81,19 @@ class _PageLabel(QtWidgets.QLabel):
         self.objects, self.obj_sel, self.obj_live, self._obj_drag = list(objects), selected, None, None
         self.outlines = list(outlines) if outlines is not None else [True] * len(self.objects)
         self.update()
+
+    def set_found(self, rects, current=-1):
+        self.found, self.found_cur = list(rects), current
+        self.update()
+
+    def _paint_found(self):
+        p = QtGui.QPainter(self)
+        for i, f in enumerate(self.found):
+            r = self._to_px(f).adjusted(-1, -1, 1, 1)
+            cur = i == self.found_cur
+            p.setPen(QtGui.QPen(QtGui.QColor(230, 120, 0), 2) if cur else QtCore.Qt.NoPen)
+            p.setBrush(QtGui.QColor(255, 140, 0, 120) if cur else QtGui.QColor(255, 225, 0, 110))
+            p.drawRect(r)
 
     def set_draw_tool(self, tool):
         self.draw_tool = tool
@@ -230,6 +245,8 @@ class _PageLabel(QtWidgets.QLabel):
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        if self.found:
+            self._paint_found()
         if self.pick_enabled and self.regions:
             self._paint_regions()
         if self.pick_enabled and self.objects:
@@ -661,6 +678,15 @@ class PagePreview(QtWidgets.QWidget):
         w, h = max(r.width, 1e-6), max(r.height, 1e-6)
         self.view.set_objects([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
                                for (x0, y0, x1, y1) in rects], selected, outlines)
+
+    def set_found(self, rects, current=-1):
+        """rects - прямокутники знайденого тексту у координатах поточної (повернутої) сторінки."""
+        if self._doc is None or not len(self._doc):
+            return self.view.set_found([], -1)
+        r = self._doc[self.page].rect
+        w, h = max(r.width, 1e-6), max(r.height, 1e-6)
+        self.view.set_found([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
+                             for (x0, y0, x1, y1) in rects], current)
 
     def frac_to_page(self, frac):
         """Частки перегляду (l, t, r, b) -> координати поточної (повернутої) сторінки."""

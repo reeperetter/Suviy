@@ -826,6 +826,8 @@ class EditTextAction(Action):
         self._keep_object = False  # під час перебудови зберігати вибраний об'єкт
         self._shortcuts = []
         self._tmp_dir = None
+        self.matches = []
+        self.match_idx = -1
 
     @property
     def edits(self):
@@ -852,6 +854,8 @@ class EditTextAction(Action):
         self._shortcuts = []
         for seq, slot in (("Ctrl+Z", self.undo_last), ("Ctrl+Y", self.redo_last),
                           ("Ctrl+Shift+Z", self.redo_last), ("Delete", self.delete_selected),
+                          ("Ctrl+F", self.focus_search), ("F3", lambda: self.search_step(1)),
+                          ("Shift+F3", lambda: self.search_step(-1)),
                           ("Ctrl+C", self.copy_selected), ("Ctrl+X", self.cut_selected),
                           ("Ctrl+V", self.paste_clipboard), ("Ctrl+D", self.duplicate_selected)):
             sc = QtWidgets.QShortcut(QtGui.QKeySequence(seq), preview)
@@ -871,6 +875,7 @@ class EditTextAction(Action):
             pass
         preview.set_place_mode(False)
         preview.set_draw_tool(None)
+        preview.set_found([], -1)
         for sc in self._shortcuts:
             sc.setEnabled(False)
             sc.deleteLater()
@@ -927,6 +932,28 @@ class EditTextAction(Action):
         self.mode.currentIndexChanged.connect(lambda _=0: self._reload_regions())
         row.addWidget(self.mode, 1)
         lay.addLayout(row)
+        srow = QtWidgets.QHBoxLayout()
+        self.search_edit = QtWidgets.QLineEdit()
+        self.search_edit.setPlaceholderText("Пошук у документі (Ctrl+F)")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self.search_run)
+        self.search_edit.returnPressed.connect(lambda: self.search_step(1))
+        self.btn_find_prev = QtWidgets.QPushButton("")
+        self.btn_find_next = QtWidgets.QPushButton("")
+        for b, ic, tip, d in ((self.btn_find_prev, "arrow_up", "Попередній збіг (Shift+F3)", -1),
+                              (self.btn_find_next, "arrow_down", "Наступний збіг (F3 або Enter)", 1)):
+            b.setObjectName("BtnSecondary")
+            b.setFixedWidth(34)
+            set_icon(b, ic, size=14)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, dd=d: self.search_step(dd))
+        self.search_label = QtWidgets.QLabel("")
+        self.search_label.setObjectName("MutedLabel")
+        srow.addWidget(self.search_edit, 1)
+        srow.addWidget(self.btn_find_prev)
+        srow.addWidget(self.btn_find_next)
+        srow.addWidget(self.search_label)
+        lay.addLayout(srow)
         self.info = QtWidgets.QLabel("Клацніть на текст у перегляді.")
         self.info.setObjectName("MutedLabel")
         self.info.setWordWrap(True)
@@ -1697,12 +1724,75 @@ class EditTextAction(Action):
         self.sel_edit = selected_edit if sel >= 0 else -1
         self.preview.set_objects(rects, sel, [kind_of(self.session.edits[i]) in ("text", "erase", "markup") for i in self.obj_map])
 
+    # --- пошук -----------------------------------------------------------------
+    def focus_search(self):
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
+
+    def search_run(self, *_):
+        """Шукає текст у всьому документі (з урахуванням правок); перший збіг - найближчий до поточної сторінки."""
+        self._search_doc = id(self.work)
+        q = self.search_edit.text()
+        self.matches = []
+        if q and self.work is not None:
+            for pno, page in enumerate(self.work):
+                self.matches.extend((pno, r) for r in page.search_for(q))
+                if len(self.matches) > 5000:
+                    break
+        cur = self._page_no()
+        self.match_idx = next((i for i, (p, _r) in enumerate(self.matches) if p >= cur), 0) if self.matches else -1
+        self._search_show(goto=bool(self.matches))
+
+    def search_step(self, d):
+        if not self.search_edit.text():
+            return self.focus_search()
+        if getattr(self, "_search_doc", None) != id(self.work):
+            self.search_run()
+            return
+        if not self.matches:
+            return
+        self.match_idx = (self.match_idx + d) % len(self.matches)
+        self._search_show(goto=True)
+
+    def _search_show(self, goto=False):
+        n = len(self.matches)
+        q = self.search_edit.text()
+        self.search_label.setText("" if not q else (f"{self.match_idx + 1} / {n}" if n else "немає"))
+        if goto and 0 <= self.match_idx < n and self.preview is not None:
+            pno = self.matches[self.match_idx][0]
+            if pno != self._page_no():
+                self.preview.goto(pno)            # сам оновить підсвітку через _reload_regions
+                return
+        self._search_paint()
+
+    def _search_paint(self):
+        if self.preview is None or self.work is None or not len(self.work):
+            return
+        pno = min(self._page_no(), len(self.work) - 1)
+        rot = self.work[pno].rotation_matrix
+        rects, cur = [], -1
+        for i, (p, r) in enumerate(self.matches):
+            if p == pno:
+                if i == self.match_idx:
+                    cur = len(rects)
+                rects.append(tuple(pymupdf.Rect(r) * rot))
+        self.preview.set_found(rects, cur)
+
     def _reload_regions(self, *_):
         keep = self.sel_edit
         self.sel = -1
         self._set_editor(None)
         self.regions = []
         self._sync_objects(keep if self._keep_object else -1)
+        if self.search_edit.text():
+            if getattr(self, "_search_doc", None) != id(self.work):
+                keep_idx = self.match_idx
+                self.search_run()
+                if self.matches:
+                    self.match_idx = min(keep_idx, len(self.matches) - 1)
+                    self._search_show()
+            else:
+                self._search_paint()
         if self.work is None or self.preview is None or not len(self.work):
             return
         page = self.work[min(self._page_no(), len(self.work) - 1)]

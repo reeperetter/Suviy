@@ -1195,3 +1195,49 @@ def test_text_underline_strike_and_brush_eraser(tmp_path):
     rects = ops.brush_rects([(0, 0), (100, 0)], 10.0)
     assert len(rects) >= 10 and all(abs(r.width - 10) < 1e-6 for r in rects)
     assert ops.brush_rects([(5, 5), (5, 5)], 10.0)             # одиночний клік - одна пляма
+
+
+def test_blurred_text_edit_and_estimate(tmp_path):
+    import io
+    from PIL import Image, ImageFilter
+    from modules.workspace import ops
+    # «скан» із розмитим текстом
+    src = pymupdf.open()
+    sp = src.new_page(width=400, height=120)
+    sp.insert_text((20, 60), "Original blurred text", fontsize=22, fontname="helv")
+    pm = sp.get_pixmap(dpi=200)
+    base = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
+
+    def page_with(img):
+        d = pymupdf.open()
+        pg = d.new_page(width=400, height=120)
+        b = io.BytesIO()
+        img.save(b, "PNG")
+        pg.insert_image(pg.rect, stream=b.getvalue())
+        return d, pg
+    _d1, sharp = page_with(base)
+    _d2, soft = page_with(base.filter(ImageFilter.GaussianBlur(3)))
+    area = (15, 35, 300, 70)
+    assert ops.estimate_blur(sharp, area) == 0.0
+    est = ops.estimate_blur(soft, area)
+    assert 0.6 <= est <= 1.6                                   # справжнє значення ~1.1 pt
+    # новий текст із розмиттям: картинка + невидимий (шуканий) текст
+    doc = pymupdf.open()
+    pg = doc.new_page(width=400, height=120)
+    e = {"page": 0, "src": None, "bbox": (15, 35, 300, 70), "text": "Edited text", "size": 22.0,
+         "family": "sans", "color": (0, 0, 0), "align": 0, "rotate": 0}
+    ops.apply_text_edits(doc, [dict(e, blur=2.0)])
+    assert len(pg.get_images()) == 1 and "Edited text" in pg.get_text()
+    sharp_px = pg.get_pixmap(dpi=100)
+    d3 = pymupdf.open()
+    p3 = d3.new_page(width=400, height=120)
+    ops.apply_text_edits(d3, [dict(e)])
+    # розмитий варіант має м'якіші краї: менше майже чорних пікселів
+    def dark(px):
+        return sum(1 for i in range(0, len(px.samples), px.n) if px.samples[i] < 40)
+    assert dark(sharp_px) < dark(p3.get_pixmap(dpi=100))
+    # на повернутій сторінці розмитий текст теж на місці
+    r = d3.new_page(width=400, height=120)
+    r.set_rotation(90)
+    ops.apply_text_edits(d3, [dict(e, page=1, rotate=90, blur=1.5)])
+    assert len(r.get_images()) == 1 and "Edited" in r.get_text().replace("\n", "")

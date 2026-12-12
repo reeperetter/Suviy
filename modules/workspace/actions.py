@@ -1001,6 +1001,26 @@ class EditTextAction(Action):
             frow.addWidget(wdg)
             wdg.setEnabled(False)
         lay.addLayout(frow)
+        brow2 = QtWidgets.QHBoxLayout()
+        brow2.addWidget(QtWidgets.QLabel("Розмиття:"))
+        self.blur_spin = QtWidgets.QDoubleSpinBox()
+        self.blur_spin.setRange(0.0, 6.0)
+        self.blur_spin.setSingleStep(0.1)
+        self.blur_spin.setDecimals(1)
+        self.blur_spin.setSuffix(" pt")
+        self.blur_spin.setSpecialValueText("немає")
+        self.blur_spin.setToolTip("Розмиває новий текст, щоб він не вирізнявся чіткістю на тлі розмитого оригіналу. "
+                                  "Текст у файлі лишається текстом (його можна шукати й виділяти).")
+        self.btn_blur_auto = QtWidgets.QPushButton("Авто")
+        self.btn_blur_auto.setObjectName("BtnSecondary")
+        self.btn_blur_auto.setToolTip("Підібрати розмиття за виглядом оригінального тексту")
+        self.btn_blur_auto.clicked.connect(self._auto_blur)
+        brow2.addWidget(self.blur_spin)
+        brow2.addWidget(self.btn_blur_auto)
+        brow2.addStretch()
+        lay.addLayout(brow2)
+        for wdg in (self.blur_spin, self.btn_blur_auto):
+            wdg.setEnabled(False)
         self.btn_new = QtWidgets.QPushButton("Додати текст")
         self.btn_new.setObjectName("BtnSecondary")
         self.btn_new.setCheckable(True)
@@ -1402,6 +1422,7 @@ class EditTextAction(Action):
         e = {"page": pno, "bbox": tuple(view * page.derotation_matrix), "src": None, "text": "Новий текст",
              "size": size, "family": fam, "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
              "underline": self.underline.isChecked(), "strike": self.strike.isChecked(),
+             "blur": float(self.blur_spin.value()),
              "color": tuple(self.color), "align": self.align.currentData() or 0, "rotate": page.rotation % 360}
         before = self.session.snapshot()
         idx = self.session.add(e)
@@ -1592,6 +1613,7 @@ class EditTextAction(Action):
         e = {"page": pno, "bbox": tuple(view & r), "src": None, "text": text, "size": size, "family": fam,
              "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
              "underline": self.underline.isChecked(), "strike": self.strike.isChecked(),
+             "blur": float(self.blur_spin.value()),
              "color": tuple(self.color), "align": 0, "rotate": page.rotation % 360}
         before = self.session.snapshot()
         idx = self.session.add(e)
@@ -1826,6 +1848,24 @@ class EditTextAction(Action):
         else:
             self.info.setText("Клацніть на текст у перегляді.")
 
+    def _estimate_blur(self, bbox, use_original=False):
+        """Розмиття оригінального тексту в області (pt); 0 - чіткий."""
+        try:
+            if use_original and self.src:
+                with pymupdf.open(self.src) as d:
+                    return ops.estimate_blur(d[self._page_no()], bbox)
+            return ops.estimate_blur(self.work[self._page_no()], bbox)
+        except Exception:
+            return 0.0
+
+    def _auto_blur(self):
+        if 0 <= self.sel_edit < len(self.edits) and is_text(self.edits[self.sel_edit]):
+            e = self.edits[self.sel_edit]
+            box = e.get("src") or e["bbox"]
+            self.blur_spin.setValue(self._estimate_blur(box, use_original=True))
+        elif 0 <= self.sel < len(self.regions):
+            self.blur_spin.setValue(self._estimate_blur(self.regions[self.sel]["bbox"]))
+
     def _picked(self, idx):
         self.sel_edit = -1
         self.preview.select_object(-1)
@@ -1876,7 +1916,8 @@ class EditTextAction(Action):
 
     def _load_other(self, e):
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.blur_spin, self.btn_blur_auto,
+                    self.btn_apply):
             wdg.setEnabled(False)
         if e.get("kind") in ("markup", "note"):
             self.stroke = tuple(e.get("color", self.stroke))
@@ -1893,7 +1934,8 @@ class EditTextAction(Action):
     def _load_shape(self, e):
         """Вибрана фігура: показуємо її лінію/заливку, текстові поля вимикаємо."""
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.blur_spin, self.btn_blur_auto,
+                    self.btn_apply):
             wdg.setEnabled(False)
         self._loading = True
         self.stroke = tuple(e.get("color", (0, 0, 0)))
@@ -1914,7 +1956,8 @@ class EditTextAction(Action):
         if not is_text(e):
             return self._load_other(e)
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.blur_spin, self.btn_blur_auto,
+                    self.btn_apply):
             wdg.setEnabled(True)
         self.color = tuple(e.get("color", (0, 0, 0)))
         self._paint_color()
@@ -1926,6 +1969,7 @@ class EditTextAction(Action):
         self.italic.setChecked(bool(e.get("italic")))
         self.underline.setChecked(bool(e.get("underline")))
         self.strike.setChecked(bool(e.get("strike")))
+        self.blur_spin.setValue(float(e.get("blur") or 0.0))
         j = self.align.findData(e.get("align", 0))
         self.align.setCurrentIndex(max(j, 0))
         self.info.setText("Виправлений текст: перетягніть рамку, щоб перемістити, потягніть за "
@@ -1933,7 +1977,8 @@ class EditTextAction(Action):
 
     def _set_editor(self, reg):
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.blur_spin, self.btn_blur_auto,
+                    self.btn_apply):
             wdg.setEnabled(reg is not None)
         if reg is None:
             self.text_edit.setPlainText("")
@@ -1948,6 +1993,7 @@ class EditTextAction(Action):
         self.italic.setChecked(italic)
         self.underline.setChecked(False)
         self.strike.setChecked(False)
+        self.blur_spin.setValue(self._estimate_blur(reg["bbox"]))     # підбираємо під розмитість оригіналу
         self.align.setCurrentIndex(self._guess_align(reg))
         self.info.setText(f"Шрифт у файлі: {reg['font']}, {reg['size']:.1f} pt. Виправте текст і застосуйте.")
         self.text_edit.setFocus()
@@ -1969,8 +2015,8 @@ class EditTextAction(Action):
         return {"page": self._page_no(), "bbox": reg["bbox"], "text": self.text_edit.toPlainText().rstrip(),
                 "size": float(self.size_spin.value()), "family": fam, "bold": self.bold.isChecked(),
                 "italic": self.italic.isChecked(), "underline": self.underline.isChecked(),
-                "strike": self.strike.isChecked(), "color": reg["color"], "align": self.align.currentData(),
-                "rotate": reg["rotate"]}
+                "strike": self.strike.isChecked(), "blur": float(self.blur_spin.value()),
+                "color": reg["color"], "align": self.align.currentData(), "rotate": reg["rotate"]}
 
     def _edit_from_panel(self, base):
         """Правка з параметрів панелі; base - dict із bbox/color/rotate (область або правка)."""
@@ -1981,6 +2027,7 @@ class EditTextAction(Action):
                 "text": self.text_edit.toPlainText().rstrip(), "size": float(self.size_spin.value()),
                 "family": fam, "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
                 "underline": self.underline.isChecked(), "strike": self.strike.isChecked(),
+                "blur": float(self.blur_spin.value()),
                 "color": tuple(self.color), "align": self.align.currentData(), "rotate": base["rotate"]}
 
     def apply_edit(self):

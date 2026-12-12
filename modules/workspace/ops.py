@@ -338,14 +338,90 @@ def apply_text_edit(page, edit):
     else:
         box.x0 -= extra
     color = tuple(edit.get("color", (0, 0, 0)))
-    decor = bool(edit.get("underline") or edit.get("strike"))
-    before = _span_keys(page) if decor else None
-    if src is None:                       # новий текстовий блок: кегль незмінний, рамка росте
-        _insert_growing(page, rect, text, size, kw, color, edit.get("align", 0), rotate)
+    align = edit.get("align", 0)
+
+    def draw(target, kwargs, decorate):
+        decor = decorate and bool(edit.get("underline") or edit.get("strike"))
+        before = _span_keys(target) if decor else None
+        if src is None:                   # новий текстовий блок: кегль незмінний, рамка росте
+            _insert_growing(target, rect, text, size, kwargs, color, align, rotate)
+        else:
+            _insert_fitted(target, box, text, size, kwargs, color, align, rotate, others)
+        if decor:
+            _decorate_new_text(target, before, color, bool(edit.get("underline")), bool(edit.get("strike")))
+
+    blur = float(edit.get("blur") or 0.0)
+    if blur >= 0.05:
+        _draw_blurred(page, draw, kw, rect, size, color, blur)
     else:
-        _insert_fitted(page, box, text, size, kw, color, edit.get("align", 0), rotate, others)
-    if decor:
-        _decorate_new_text(page, before, color, bool(edit.get("underline")), bool(edit.get("strike")))
+        draw(page, kw, True)
+
+
+BLUR_DPI = 300
+
+
+def _draw_blurred(page, draw, kw, rect, size, color, blur):
+    """Розмитий текст: малюємо його на порожній сторінці-двійнику, розмиваємо прозорість (колір
+    лишається тим самим) і накладаємо картинкою; поверх додаємо невидимий текст, щоб його можна було
+    шукати й виділяти. blur - розмиття за Гауссом (сигма) у пунктах."""
+    import io
+    from PIL import Image, ImageFilter
+    lim = page.rect * page.derotation_matrix
+    tmp = pymupdf.open()
+    tp = tmp.new_page(width=lim.x1, height=lim.y1)
+    try:
+        draw(tp, kw, True)
+        words = tp.get_text("words")
+        area = pymupdf.Rect(rect)
+        for w in words:
+            area |= pymupdf.Rect(w[:4])
+        for d in tp.get_drawings():
+            area |= pymupdf.Rect(d["rect"])
+        pad = size * 0.8 + blur * 3.5
+        clip = pymupdf.Rect(area.x0 - pad, area.y0 - pad, area.x1 + pad, area.y1 + pad) & lim
+        if clip.is_empty:
+            return
+        pix = tp.get_pixmap(clip=clip, dpi=BLUR_DPI, alpha=True)
+        img = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
+        alpha = img.getchannel("A").filter(ImageFilter.GaussianBlur(blur * BLUR_DPI / 72.0))
+        out = Image.new("RGBA", img.size, tuple(round(c * 255) for c in color[:3]) + (0,))
+        out.putalpha(alpha)
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+    finally:
+        tmp.close()
+    page.insert_image(clip, stream=buf.getvalue(), keep_proportion=False, overlay=True)
+    draw(page, dict(kw, render_mode=3), False)
+
+
+def estimate_blur(page, rect, dpi=200):
+    """Оцінює розмиття тексту в області rect (координати неповернутої сторінки): сигма Гаусса в
+    пунктах, 0 - якщо текст чіткий. За крутизною країв: для розмитого сходинкою сигма = контраст /
+    (макс. градієнт * sqrt(2*pi)); власне згладжування растеризації віднімаємо."""
+    try:
+        import numpy as np
+        r = (pymupdf.Rect(rect) & (page.rect * page.derotation_matrix))
+        if r.is_empty:
+            return 0.0
+        clip = pymupdf.Rect(r) * page.rotation_matrix
+        pix = page.get_pixmap(clip=clip, dpi=dpi, colorspace=pymupdf.csGRAY)
+        g = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width).astype(np.float32)
+        if g.shape[0] < 6 or g.shape[1] < 6:
+            return 0.0
+        contrast = float(np.percentile(g, 97) - np.percentile(g, 3))
+        if contrast < 40:
+            return 0.0
+        gx = np.abs(np.diff(g, axis=1))
+        gy = np.abs(np.diff(g, axis=0))
+        peak = float(np.percentile(np.concatenate([gx.ravel(), gy.ravel()]), 99.7))
+        if peak <= 1e-3:
+            return 0.0
+        sigma_px = contrast / (peak * 2.5066)
+        extra_px = max(0.0, (sigma_px ** 2 - 0.45 ** 2)) ** 0.5
+        pt = extra_px * 72.0 / dpi * 1.25      # поправка: тонкі штрихи занижують оцінку
+        return round(pt, 1) if pt >= 0.15 else 0.0
+    except Exception:
+        return 0.0
 
 
 def _text_spans(page):

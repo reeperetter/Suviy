@@ -313,6 +313,20 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtG
         p.drawLine(23, 13, 16, 20)
         p.drawLine(6, 25, 26, 25)
 
+    elif icon_type == "moon":
+        path = QtGui.QPainterPath()
+        path.moveTo(22, 20)
+        path.arcTo(QtCore.QRectF(6, 5, 20, 20), 20, 280)
+        path.arcTo(QtCore.QRectF(11, 5, 16, 18), 250, -170)
+        p.drawPath(path)
+
+    elif icon_type == "sun":
+        p.drawEllipse(QtCore.QRectF(10, 10, 12, 12))
+        for k in range(8):
+            a = math.radians(k * 45)
+            p.drawLine(QtCore.QPointF(16 + 10 * math.cos(a), 16 + 10 * math.sin(a)),
+                       QtCore.QPointF(16 + 13.5 * math.cos(a), 16 + 13.5 * math.sin(a)))
+
     # --- значки редактора PDF ------------------------------------------------
     elif icon_type == "tool_select":                     # курсор-стрілка
         path = QtGui.QPainterPath()

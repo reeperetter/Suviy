@@ -15,7 +15,7 @@ from modules.common.settings import app_settings
 from modules.workspace import actions as actions_mod
 from modules.workspace.files import ALL_EXT, WorkspaceModel
 from modules.workspace.preview import PagePreview
-from theme import COLORS
+from theme import COLORS, current_mode, is_dark, on_theme_changed, set_theme
 from ui_icons import action_icon, create_vector_icon, set_icon
 
 GROUP_CATS = {"Сторінки": "pages", "Вигляд і формат": "format", "Текст": "text", "Вивід": "output"}
@@ -87,6 +87,7 @@ class WorkspacePage(QtWidgets.QWidget):
         super().__init__(parent)
         self.model = WorkspaceModel(self)
         self.actions = actions or actions_mod.default_actions()
+        self._cat_of = {}
         self.current = None
         self._running = False
         self._hold = False
@@ -100,6 +101,22 @@ class WorkspacePage(QtWidgets.QWidget):
         self.model.changed.connect(self._refresh_list)
         self._update_actions()
 
+    # --------------------------------------------------------------- тема --
+    def _toggle_theme(self):
+        set_theme(QtWidgets.QApplication.instance(), "light" if is_dark() else "dark")
+
+    def _refresh_theme_widgets(self):
+        """Перебудовує те, що малюється «запеченим» кольором: логотип, іконки дій, кнопку теми."""
+        self.logo.setPixmap(create_vector_icon("doc", COLORS["accent"]).pixmap(30, 30))
+        dark = is_dark()
+        set_icon(self.btn_theme, "sun" if dark else "moon", DARK_ICON)
+        self.btn_theme.setToolTip("Світла тема" if dark else "Темна тема")
+        self.btn_theme.setProperty("mode", current_mode())
+        for a in getattr(self, "actions", []):
+            b = self.action_buttons.get(a.id) if hasattr(self, "action_buttons") else None
+            if b is not None and a.icon:
+                b.setIcon(action_icon(a.icon, self._cat_of.get(a.id, "format")))
+
     # --------------------------------------------------------------- UI --
     def _build(self):
         outer = QtWidgets.QVBoxLayout(self)
@@ -109,9 +126,9 @@ class WorkspacePage(QtWidgets.QWidget):
         bar.setObjectName("TopBar")
         top = QtWidgets.QHBoxLayout(bar)
         top.setContentsMargins(14, 8, 14, 8)
-        logo = QtWidgets.QLabel()
-        logo.setPixmap(create_vector_icon("doc", COLORS["accent"]).pixmap(30, 30))
-        top.addWidget(logo)
+        self.logo = QtWidgets.QLabel()
+        self.logo.setPixmap(create_vector_icon("doc", COLORS["accent"]).pixmap(30, 30))
+        top.addWidget(self.logo)
         title = QtWidgets.QLabel("Suviy")
         title.setObjectName("AppTitle")
         top.addWidget(title)
@@ -119,6 +136,12 @@ class WorkspacePage(QtWidgets.QWidget):
         tagline.setObjectName("AppTagline")
         top.addWidget(tagline)
         top.addStretch()
+        self.btn_theme = QtWidgets.QPushButton("")
+        self.btn_theme.setObjectName("BtnSecondary")
+        self.btn_theme.clicked.connect(self._toggle_theme)
+        top.addWidget(self.btn_theme)
+        self._refresh_theme_widgets()
+        on_theme_changed(self._refresh_theme_widgets)
         self.btn_settings = QtWidgets.QPushButton("Налаштування")
         self.btn_settings.setObjectName("BtnSecondary")
         self.btn_settings.setToolTip("Налаштування (Ctrl+,)")
@@ -206,6 +229,7 @@ class WorkspacePage(QtWidgets.QWidget):
                 b.setCheckable(True)
                 b.setObjectName("ActionBtn")
                 b.setProperty("cat", cat)
+                self._cat_of[a.id] = cat
                 if a.icon:
                     b.setIcon(action_icon(a.icon, cat))
                     b.setIconSize(QtCore.QSize(22, 22))

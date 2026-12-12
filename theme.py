@@ -90,6 +90,63 @@ COLORS = {
 
     "preview_bg": "#d0d0d0",
     "preview_border": "#cccccc",
+
+    "border_hover": "#9E9486",
+    "border_strong": "#8C7B70",
+    "disabled_text": "#8C837A",
+    "check_bg": "#F5F0EB",
+}
+
+LIGHT_COLORS = dict(COLORS)
+
+# Темна схема: той самий теплий коричневий відтінок, але на темному тлі.
+DARK_COLORS = {
+    "bg": "#27221E",
+    "sidebar_bg": "#1E1A17",
+    "sidebar_border": "#3A332D",
+    "sidebar_hover": "#322B26",
+    "sidebar_active": "#473D35",
+
+    "panel_bg": "#2E2824",
+    "panel_border": "#463E37",
+
+    "input_bg": "#37302A",
+    "input_text": "#F0E8DE",
+
+    "text": "#E4DBD0",
+    "text_strong": "#F6EFE6",
+    "text_heading": "#D8CDC0",
+    "text_muted": "#B3A89B",
+    "text_faint": "#8F8478",
+    "text_on_accent": "#FFFFFF",
+
+    "accent": "#B96A2E",
+    "accent_dark": "#D88343",
+
+    "success": "#2E7D32",
+    "success_hover": "#388E3C",
+    "success_pressed": "#1B5E20",
+    "success_disabled_bg": "#2F4A31",
+    "success_disabled_text": "#7E9A80",
+    "success_disabled_border": "#3C5A3E",
+
+    "danger": "#A94F4F",
+    "danger_hover": "#BC6060",
+    "danger_border": "#8C3F3F",
+
+    "secondary": "#5A5048",
+    "secondary_hover": "#6C6157",
+    "secondary_border": "#4A4139",
+
+    "progress_chunk": "#B96A2E",
+
+    "preview_bg": "#3A3530",
+    "preview_border": "#4A433C",
+
+    "border_hover": "#7A6E62",
+    "border_strong": "#6E6257",
+    "disabled_text": "#7C7167",
+    "check_bg": "#2A2420",
 }
 
 
@@ -100,6 +157,8 @@ CATEGORY_COLORS = {
     "text": "#7B4B94",     # текст: редагувати, розпізнати, перекласти
     "output": "#B0652A",   # вивід: друк
 }
+LIGHT_CATEGORY = dict(CATEGORY_COLORS)
+DARK_CATEGORY = {"pages": "#5B93D1", "format": "#4DB0BB", "text": "#A877C2", "output": "#D8884A"}
 
 
 def accent_qcolor(alpha=255):
@@ -111,7 +170,9 @@ def accent_qcolor(alpha=255):
     return c
 
 
-STYLESHEET = f"""
+def build_stylesheet():
+    """Таблиця стилів за поточними значеннями COLORS / CATEGORY_COLORS."""
+    return f"""
     QMainWindow, QWidget, QDialog {{
         background-color: {COLORS['bg']};
         color: {COLORS['text']};
@@ -192,7 +253,7 @@ STYLESHEET = f"""
     }}
     QPushButton:hover {{
         background-color: {COLORS['sidebar_hover']};
-        border-color: #9E9486;
+        border-color: {COLORS['border_hover']};
     }}
     QPushButton:pressed {{
         background-color: {COLORS['sidebar_active']};
@@ -201,7 +262,7 @@ STYLESHEET = f"""
     }}
     QPushButton:disabled {{
         background-color: {COLORS['bg']};
-        color: #8C837A;
+        color: {COLORS['disabled_text']};
         border-color: {COLORS['sidebar_bg']};
     }}
 
@@ -255,6 +316,13 @@ STYLESHEET = f"""
         background-color: {COLORS['secondary_border']};
         color: {COLORS['input_bg']};
     }}
+    QScrollBar:vertical {{ background: {COLORS['panel_bg']}; width: 12px; margin: 0; }}
+    QScrollBar:horizontal {{ background: {COLORS['panel_bg']}; height: 12px; margin: 0; }}
+    QScrollBar::handle:vertical {{ background: {COLORS['secondary']}; min-height: 28px; border-radius: 5px; margin: 2px; }}
+    QScrollBar::handle:horizontal {{ background: {COLORS['secondary']}; min-width: 28px; border-radius: 5px; margin: 2px; }}
+    QScrollBar::handle:hover {{ background: {COLORS['secondary_hover']}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; background: none; border: none; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
     QFrame#TopBar {{
         background-color: {COLORS['panel_bg']};
         border-bottom: 1px solid {COLORS['panel_border']};
@@ -386,12 +454,12 @@ STYLESHEET = f"""
         width: 16px;
         height: 16px;
         background-color: {COLORS['input_bg']};
-        border: 1px solid #8C7B70;
+        border: 1px solid {COLORS['border_strong']};
         border-radius: 3px;
     }}
     QCheckBox::indicator:hover {{
         border-color: {COLORS['accent']};
-        background-color: #F5F0EB;
+        background-color: {COLORS['check_bg']};
     }}
     QCheckBox::indicator:checked {{
         background-color: {COLORS['accent']};
@@ -420,11 +488,11 @@ STYLESHEET = f"""
         height: 16px;
         border-radius: 8px;
         background-color: {COLORS['input_bg']};
-        border: 1px solid #8C7B70;
+        border: 1px solid {COLORS['border_strong']};
     }}
     QRadioButton::indicator:hover {{
         border-color: {COLORS['accent']};
-        background-color: #F5F0EB;
+        background-color: {COLORS['check_bg']};
     }}
     QRadioButton::indicator:checked {{
         background-color: {COLORS['accent']};
@@ -512,11 +580,98 @@ STYLESHEET = f"""
 """
 
 
-def apply_theme(app):
-    """Застосовує єдиний стиль до всього застосунку.
+STYLESHEET = build_stylesheet()      # світла тема (для сумісності й тестів)
+
+THEME_KEY = "ui/theme"                # "light" | "dark" | "auto"
+THEME_MODES = ("light", "dark", "auto")
+_state = {"mode": "light", "dark": False, "light_palette": None}
+_refresh_callbacks = []
+
+
+def is_dark():
+    return _state["dark"]
+
+
+def current_mode():
+    return _state["mode"]
+
+
+def on_theme_changed(callback):
+    """Реєструє функцію, яка перебудовує елементи з «запеченими» кольорами (іконки тощо)."""
+    _refresh_callbacks.append(callback)
+
+
+def _system_prefers_dark(app):
+    try:
+        return app.palette().window().color().lightness() < 128 and \
+            app.palette().windowText().color().lightness() > 128
+    except Exception:
+        return False
+
+
+def _dark_palette():
+    from PyQt5.QtGui import QPalette
+    pal = QPalette()
+    c = {k: QColor(v) for k, v in DARK_COLORS.items()}
+    for role, key in ((QPalette.Window, "bg"), (QPalette.WindowText, "text"), (QPalette.Base, "input_bg"),
+                      (QPalette.AlternateBase, "panel_bg"), (QPalette.Text, "input_text"),
+                      (QPalette.Button, "secondary"), (QPalette.ButtonText, "text_on_accent"),
+                      (QPalette.ToolTipBase, "panel_bg"), (QPalette.ToolTipText, "text"),
+                      (QPalette.Highlight, "accent"), (QPalette.HighlightedText, "text_on_accent"),
+                      (QPalette.Link, "accent_dark")):
+        pal.setColor(role, c[key])
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, c["text_faint"])
+    return pal
+
+
+def resolve_mode(mode, app):
+    if mode not in THEME_MODES:
+        mode = "light"
+    return mode, (mode == "dark" or (mode == "auto" and _system_prefers_dark(app)))
+
+
+def set_theme(app, mode, save=True):
+    """Перемикає тему: 'light' | 'dark' | 'auto'. Оновлює палітру, стилі й іконки без перезапуску."""
+    if _state["light_palette"] is None:
+        _state["light_palette"] = app.palette()
+        _state["system_dark"] = _system_prefers_dark(app)
+    if mode == "auto":
+        dark = _state.get("system_dark", False)
+    else:
+        mode, dark = resolve_mode(mode, app)
+    COLORS.clear()
+    COLORS.update(DARK_COLORS if dark else LIGHT_COLORS)
+    CATEGORY_COLORS.clear()
+    CATEGORY_COLORS.update(DARK_CATEGORY if dark else LIGHT_CATEGORY)
+    _state.update(mode=mode, dark=dark)
+    app.setPalette(_dark_palette() if dark else _state["light_palette"])
+    app.setStyleSheet(build_stylesheet())
+    if save:
+        try:
+            from modules.common.settings import app_settings
+            app_settings().setValue(THEME_KEY, mode)
+        except Exception:
+            pass
+    for cb in list(_refresh_callbacks):
+        try:
+            cb()
+        except RuntimeError:        # віджет уже знищено
+            _refresh_callbacks.remove(cb)
+    return dark
+
+
+def apply_theme(app, mode=None):
+    """Застосовує єдиний стиль до всього застосунку (тема береться із збережених налаштувань).
 
     Викликається ОДИН РАЗ, одразу після створення QApplication -
     у main.py (весь застосунок) і в блоці `if __name__ == "__main__":`
     кожного модуля (для окремого запуску під час розробки).
     """
-    app.setStyleSheet(STYLESHEET)
+    if mode is None:
+        try:
+            from modules.common.settings import app_settings
+            mode = str(app_settings().value(THEME_KEY, "light"))
+        except Exception:
+            mode = "light"
+    set_theme(app, mode, save=False)

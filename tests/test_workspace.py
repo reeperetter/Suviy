@@ -1117,3 +1117,23 @@ def test_fonts_warm_in_background(monkeypatch):
     fonts.warm_system_registry(ev.set)
     assert ev.wait(5) and fonts.system_registry_ready()
     assert "Fam" in fonts.registry(None, wait=False)
+
+
+def test_theme_switch(qapp, tmp_path):
+    import theme
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "t.pdf", 1, "x")])
+    try:
+        assert not theme.is_dark()
+        light_bg = theme.COLORS["bg"]
+        page.btn_theme.click()
+        assert theme.is_dark() and theme.current_mode() == "dark"
+        assert theme.COLORS["bg"] == theme.DARK_COLORS["bg"] != light_bg
+        assert theme.DARK_COLORS["bg"].lower() in qapp.styleSheet().lower()
+        assert page.btn_theme.toolTip() == "Світла тема"
+        page.btn_theme.click()
+        assert not theme.is_dark() and theme.COLORS["bg"] == light_bg
+        theme.set_theme(qapp, "auto")
+        assert theme.current_mode() == "auto"
+    finally:
+        theme.set_theme(qapp, "light", save=False)
+    assert theme.COLORS == theme.LIGHT_COLORS and theme.CATEGORY_COLORS == theme.LIGHT_CATEGORY

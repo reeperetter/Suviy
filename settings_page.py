@@ -11,6 +11,7 @@ from modules.common.progress_task import run_with_progress
 from modules.pdf_translator.nllb_installer import ensure_translation_model
 from modules.common import desktop_integration, opener
 from modules.updater import core as update_core
+import theme as theme_mod
 from ui_icons import set_icon
 from version import __version__
 
@@ -60,6 +61,16 @@ class SettingsPage(QtWidgets.QWidget):
         label.setObjectName("MutedLabel")
         label.setWordWrap(True)
         return label
+
+    def _theme_chosen(self, i):
+        theme_mod.set_theme(QtWidgets.QApplication.instance(), self.theme_combo.itemData(i))
+
+    def _sync_theme_combo(self):
+        i = self.theme_combo.findData(theme_mod.current_mode())
+        if i >= 0 and i != self.theme_combo.currentIndex():
+            self.theme_combo.blockSignals(True)
+            self.theme_combo.setCurrentIndex(i)
+            self.theme_combo.blockSignals(False)
 
     def _init_ui(self):
         outer = QtWidgets.QVBoxLayout(self)
@@ -125,6 +136,21 @@ class SettingsPage(QtWidgets.QWidget):
                 "і в меню була іконка програми, а не стандартна.")
             self.btn_integrate.clicked.connect(self._integrate_desktop)
             sec.addWidget(self.btn_integrate)
+
+        # --- Вигляд ---
+        sec = self._section(lay, "Вигляд")
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("Тема:"))
+        self.theme_combo = QtWidgets.QComboBox()
+        for key, label in (("light", "Світла"), ("dark", "Темна"), ("auto", "Як у системі")):
+            self.theme_combo.addItem(label, key)
+        self.theme_combo.setCurrentIndex(max(self.theme_combo.findData(theme_mod.current_mode()), 0))
+        self.theme_combo.activated.connect(self._theme_chosen)
+        row.addWidget(self.theme_combo)
+        row.addStretch()
+        sec.addLayout(row)
+        sec.addWidget(self._muted("Швидко перемкнути можна кнопкою з місяцем/сонцем у верхній панелі."))
+        theme_mod.on_theme_changed(self._sync_theme_combo)
 
         # --- OCR ---
         sec = self._section(lay, "Розпізнавання (OCR)")

@@ -313,6 +313,176 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtG
         p.drawLine(23, 13, 16, 20)
         p.drawLine(6, 25, 26, 25)
 
+    # --- значки редактора PDF ------------------------------------------------
+    elif icon_type == "tool_select":                     # курсор-стрілка
+        path = QtGui.QPainterPath()
+        path.moveTo(9, 5)
+        path.lineTo(9, 24)
+        path.lineTo(14, 19)
+        path.lineTo(18, 27)
+        path.lineTo(21, 25.5)
+        path.lineTo(17, 18)
+        path.lineTo(24, 18)
+        path.closeSubpath()
+        p.setBrush(main_color)
+        p.drawPath(path)
+
+    elif icon_type == "tool_pen":                        # олівець
+        path = QtGui.QPainterPath()
+        path.moveTo(7, 25)
+        path.lineTo(8.5, 19)
+        path.lineTo(21, 6.5)
+        path.lineTo(25.5, 11)
+        path.lineTo(13, 23.5)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(18, 10, 22, 14)
+
+    elif icon_type == "tool_line":
+        p.drawLine(7, 25, 25, 7)
+
+    elif icon_type == "tool_arrow":
+        p.drawLine(7, 25, 24, 8)
+        p.drawLine(13, 8, 24, 8)
+        p.drawLine(24, 8, 24, 19)
+
+    elif icon_type == "tool_rect":
+        p.drawRoundedRect(6, 8, 20, 16, 2, 2)
+
+    elif icon_type == "tool_ellipse":
+        p.drawEllipse(5, 8, 22, 16)
+
+    elif icon_type == "tool_marker":                     # фломастер-маркер
+        path = QtGui.QPainterPath()
+        path.moveTo(11, 17)
+        path.lineTo(20, 8)
+        path.lineTo(25, 13)
+        path.lineTo(16, 22)
+        path.closeSubpath()
+        p.setBrush(main_color)
+        p.drawPath(path)
+        p.drawLine(11, 17, 8, 24)
+        p.drawLine(8, 24, 14, 22)
+        p.drawLine(6, 27, 26, 27)
+
+    elif icon_type == "tool_erase":                      # гумка
+        path = QtGui.QPainterPath()
+        path.moveTo(5, 19)
+        path.lineTo(16, 8)
+        path.lineTo(25, 17)
+        path.lineTo(17, 25)
+        path.lineTo(10, 25)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(11, 14, 20, 23)
+        p.drawLine(18, 25, 27, 25)
+
+    elif icon_type == "tool_highlight":                  # літера на смузі
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(main_color.red(), main_color.green(), main_color.blue(), 110))
+        p.drawRoundedRect(QtCore.QRectF(4, 11, 24, 11), 2, 2)
+        p.setPen(pen)
+        p.drawLine(10, 24, 16, 7)
+        p.drawLine(16, 7, 22, 24)
+        p.drawLine(12, 19, 20, 19)
+
+    elif icon_type == "tool_underline":
+        p.drawLine(10, 6, 10, 15)
+        p.drawArc(QtCore.QRectF(10, 12, 12, 11), 180 * 16, 180 * 16)
+        p.drawLine(22, 6, 22, 17)
+        p.drawLine(7, 27, 25, 27)
+
+    elif icon_type == "tool_strike":
+        p.drawArc(QtCore.QRectF(8, 5, 16, 10), 30 * 16, 240 * 16)
+        p.drawArc(QtCore.QRectF(8, 15, 16, 11), 210 * 16, 240 * 16)
+        p.drawLine(5, 16, 27, 16)
+
+    elif icon_type == "tool_note":                       # стікер із загнутим кутом
+        path = QtGui.QPainterPath()
+        path.moveTo(6, 5)
+        path.lineTo(26, 5)
+        path.lineTo(26, 19)
+        path.lineTo(19, 27)
+        path.lineTo(6, 27)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(19, 27, 19, 19)
+        p.drawLine(19, 19, 26, 19)
+        p.drawLine(10, 11, 22, 11)
+        p.drawLine(10, 16, 16, 16)
+
+    elif icon_type == "ed_image":                        # пейзаж: рамка, сонце, гори
+        p.drawRoundedRect(5, 6, 22, 20, 3, 3)
+        p.drawEllipse(10, 10, 4, 4)
+        path = QtGui.QPainterPath()
+        path.moveTo(6, 23)
+        path.lineTo(13, 17)
+        path.lineTo(18, 21)
+        path.lineTo(22, 17)
+        path.lineTo(26, 21)
+        p.drawPath(path)
+
+    elif icon_type == "ed_signature":                    # розчерк і лінія підпису
+        path = QtGui.QPainterPath()
+        path.moveTo(5, 20)
+        path.cubicTo(8, 8, 11, 8, 11, 15)
+        path.cubicTo(11, 21, 14, 21, 16, 15)
+        path.cubicTo(17, 12, 19, 12, 20, 16)
+        path.cubicTo(21, 19, 24, 18, 27, 12)
+        p.drawPath(path)
+        p.drawLine(5, 26, 27, 26)
+
+    elif icon_type == "ed_watermark":                    # крапля - знайомий значок водяного знака
+        path = QtGui.QPainterPath()
+        path.moveTo(16, 4)
+        path.cubicTo(16, 4, 7, 14, 7, 19)
+        path.arcTo(QtCore.QRectF(7, 11, 18, 17), 180, 180)
+        path.cubicTo(25, 14, 16, 4, 16, 4)
+        p.drawPath(path)
+
+    elif icon_type == "ed_pagenum":                      # сторінка з номером внизу
+        p.drawRoundedRect(7, 4, 18, 24, 2, 2)
+        p.drawLine(12, 10, 20, 10)
+        p.drawLine(12, 14, 20, 14)
+        p.drawLine(13, 24, 19, 24)
+
+    elif icon_type == "ed_copy":                         # два аркуші
+        p.drawRoundedRect(11, 11, 15, 16, 2, 2)
+        path = QtGui.QPainterPath()
+        path.moveTo(8, 21)
+        path.lineTo(6, 21)
+        path.lineTo(6, 5)
+        path.lineTo(20, 5)
+        path.lineTo(20, 8)
+        p.drawPath(path)
+
+    elif icon_type == "ed_cut":                          # ножиці
+        p.drawEllipse(5, 19, 7, 7)
+        p.drawEllipse(20, 19, 7, 7)
+        p.drawLine(9, 19, 22, 5)
+        p.drawLine(23, 19, 10, 5)
+
+    elif icon_type == "ed_paste":                        # буфер із аркушем
+        p.drawRoundedRect(6, 7, 20, 20, 3, 3)
+        p.setBrush(main_color)
+        p.drawRoundedRect(QtCore.QRectF(11, 4, 10, 6), 2, 2)
+        p.setBrush(QtCore.Qt.NoBrush)
+        p.drawLine(11, 16, 21, 16)
+        p.drawLine(11, 21, 18, 21)
+
+    elif icon_type == "ed_duplicate":                    # плюс на копії
+        p.drawRoundedRect(5, 9, 16, 18, 2, 2)
+        p.drawLine(24, 4, 24, 14)
+        p.drawLine(19, 9, 29, 9)
+
+    elif icon_type == "ed_revert":                       # кругова стрілка проти годинникової
+        p.drawArc(QtCore.QRectF(7, 7, 18, 18), 60 * 16, 270 * 16)
+        ex, ey = 16 + 9 * math.cos(math.radians(330)), 16 - 9 * math.sin(math.radians(330))
+        back = math.atan2(0.87, -0.5)                    # напрям "назад" уздовж дуги
+        for d in (-0.6, 0.6):
+            p.drawLine(QtCore.QPointF(ex, ey),
+                       QtCore.QPointF(ex + 6 * math.cos(back + d), ey + 6 * math.sin(back + d)))
+
     p.end()
     return QtGui.QIcon(pix)
 

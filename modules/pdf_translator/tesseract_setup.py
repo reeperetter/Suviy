@@ -300,10 +300,52 @@ def _find_traineddata(lang):
     return None
 
 
+def _effective_has(lang):
+    """Чи побачить Tesseract модель lang із тієї теки, на яку він зараз спрямований.
+    Якщо TESSDATA_PREFIX вказує на користувацьку теку, системні теки Tesseract НЕ
+    дивиться (він не змішує теки), тому наявність моделі деінде нічого не дає."""
+    prefix = os.environ.get("TESSDATA_PREFIX")
+    if not prefix:
+        return _find_traineddata(lang) is not None
+    name = f"{lang}.traineddata"
+    if os.path.normcase(os.path.abspath(prefix)) == os.path.normcase(os.path.abspath(USER_TESSDATA_ROOT)):
+        # користувацька тека: модель має лежати в обох місцях (4.x і 5.x тлумачать префікс по-різному)
+        return (os.path.isfile(os.path.join(prefix, name))
+                and os.path.isfile(os.path.join(prefix, "tessdata", name)))
+    return (os.path.isfile(os.path.join(prefix, name))
+            or os.path.isfile(os.path.join(prefix, "tessdata", name)))
+
+
 def missing_languages(source_lang):
-    """Список потрібних мов, для яких немає .traineddata."""
-    return [l for l in required_languages(source_lang)
-            if not _find_traineddata(l)]
+    """Список потрібних мов, яких Tesseract не побачить (немає .traineddata там, куди він дивиться)."""
+    return [l for l in required_languages(source_lang) if not _effective_has(l)]
+
+
+_HEAL_LANGS = ("eng", "osd", "ukr", "rus")
+
+
+def heal_user_tessdata():
+    """Користувацька тека 'повна' лише для частини мов, а Tesseract дивиться тільки в неї.
+    Докопіюємо з системних тек (без інтернету) моделі, яких там бракує."""
+    import shutil
+    sub = os.path.join(USER_TESSDATA_ROOT, "tessdata")
+    for lang in _HEAL_LANGS:
+        name = f"{lang}.traineddata"
+        dst_sub, dst_root = os.path.join(sub, name), os.path.join(USER_TESSDATA_ROOT, name)
+        if os.path.isfile(dst_sub) and os.path.isfile(dst_root):
+            continue
+        src = dst_sub if os.path.isfile(dst_sub) else (dst_root if os.path.isfile(dst_root) else None)
+        if src is None:
+            src = _find_traineddata(lang)
+        if src is None:
+            continue
+        try:
+            os.makedirs(sub, exist_ok=True)
+            for dst in (dst_sub, dst_root):
+                if not os.path.isfile(dst) and os.path.abspath(src) != os.path.abspath(dst):
+                    shutil.copyfile(src, dst)
+        except OSError:
+            pass
 
 
 def use_user_tessdata():
@@ -312,6 +354,7 @@ def use_user_tessdata():
     if os.path.isfile(os.path.join(USER_TESSDATA_ROOT, "eng.traineddata")) and \
             os.path.isfile(os.path.join(USER_TESSDATA_ROOT, "tessdata", "eng.traineddata")):
         os.environ["TESSDATA_PREFIX"] = USER_TESSDATA_ROOT
+        heal_user_tessdata()
 
 
 _MIN_TRAINEDDATA_BYTES = 100 * 1024

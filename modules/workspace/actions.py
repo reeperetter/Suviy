@@ -1055,7 +1055,9 @@ class EditTextAction(Action):
     def _fill_fonts(self, select=None):
         from modules.common.settings import app_settings
         self._settings = app_settings()
-        reg = fonts.registry(self._settings)
+        reg = fonts.registry(self._settings, wait=False)
+        if not fonts.system_registry_ready():
+            self._warm_fonts(select)
         fonts.set_active_registry(reg)
         cb = self.font_combo
         cb.blockSignals(True)
@@ -1071,6 +1073,29 @@ class EditTextAction(Action):
         cb.setCurrentIndex(max(cb.findData(cur), 0))
         cb.blockSignals(False)
         self._font_last = cb.currentIndex()
+
+    def _warm_fonts(self, select):
+        """Системні шрифти скануються у фоні; коли готово - список оновлюється."""
+        if getattr(self, "_fonts_warming", False):
+            return
+        self._fonts_warming = True
+        owner = self
+
+        class _Relay(QtCore.QObject):
+            done = QtCore.pyqtSignal()
+
+            @QtCore.pyqtSlot()
+            def fire(self):
+                owner._fonts_warming = False
+                if getattr(owner, "font_combo", None) is not None:
+                    try:
+                        owner._fill_fonts(select)
+                    except RuntimeError:        # панель уже закрито
+                        pass
+        relay = _Relay()
+        relay.done.connect(relay.fire)
+        self._font_relay = relay
+        fonts.warm_system_registry(relay.done.emit)
 
     def _font_activated(self, i):
         if self.font_combo.itemData(i) != "__add__":

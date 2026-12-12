@@ -87,3 +87,23 @@ def test_translation_uses_free_space_and_not_tiny(make_pdf):
     neighbour = pymupdf.Rect(120, 50, 180, 62)
     draw_translated(pg2, [rect], "Дуже довгий переклад короткого рядка", font, others=[neighbour])
     assert max(b[2] for b in pg2.get_text("blocks")) <= neighbour.x0
+
+
+def test_tessdata_user_dir_missing_lang_is_detected_and_healed(tmp_path, monkeypatch):
+    from modules.pdf_translator import tesseract_setup as ts
+    root = tmp_path / "user"
+    sysd = tmp_path / "system"
+    (root / "tessdata").mkdir(parents=True)
+    sysd.mkdir()
+    for d in (root, root / "tessdata"):
+        (d / "eng.traineddata").write_bytes(b"e" * 10)
+        (d / "osd.traineddata").write_bytes(b"o" * 10)
+    (sysd / "ukr.traineddata").write_bytes(b"u" * 10)
+    monkeypatch.setattr(ts, "USER_TESSDATA_ROOT", str(root))
+    monkeypatch.setattr(ts, "_tessdata_dirs", lambda: [str(root / "tessdata"), str(root), str(sysd)])
+    monkeypatch.setenv("TESSDATA_PREFIX", str(root))
+    # ukr є лише в системній теці, а Tesseract дивиться в користувацьку -> це «бракує»
+    assert ts.missing_languages("ukr") == ["ukr"]
+    ts.use_user_tessdata()                       # самолікування: докопіювали з системної теки
+    assert ts.missing_languages("ukr") == []
+    assert (root / "ukr.traineddata").is_file() and (root / "tessdata" / "ukr.traineddata").is_file()

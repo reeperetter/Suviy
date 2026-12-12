@@ -479,6 +479,11 @@ class PagePreview(QtWidgets.QWidget):
         self.wf = None
         self.page = 0
         self._doc = None
+        self._rcache = {}            # (сторінка, масштаб, поворот) -> QPixmap; скидається зі зміною документа
+        self._resize_timer = QtCore.QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(40)
+        self._resize_timer.timeout.connect(self._render)
         self.rotation = 0
         self._note = ""
         self.fit = True              # підганяти сторінку під вікно
@@ -627,6 +632,7 @@ class PagePreview(QtWidgets.QWidget):
         if self._doc is not None and not self._ext_doc:
             self._doc.close()
         self._doc, self._ext_doc = None, False
+        self._rcache = {}
 
     # --- вибір текстових областей (редагування тексту) ----------------------
     def set_pick_mode(self, on):
@@ -803,10 +809,16 @@ class PagePreview(QtWidgets.QWidget):
         self.view.px_per_pt = scale
         pix = None
         if self._doc is not None:
-            m = pymupdf.Matrix(scale, scale).prerotate(self.rotation)
-            p = self._doc[self.page].get_pixmap(matrix=m, alpha=False)
-            img = QtGui.QImage(p.samples, p.width, p.height, p.stride, QtGui.QImage.Format_RGB888)
-            pix = QtGui.QPixmap.fromImage(img.copy())
+            key = (self.page, round(scale, 4), self.rotation)
+            pix = self._rcache.get(key)
+            if pix is None:
+                m = pymupdf.Matrix(scale, scale).prerotate(self.rotation)
+                p = self._doc[self.page].get_pixmap(matrix=m, alpha=False)
+                img = QtGui.QImage(p.samples, p.width, p.height, p.stride, QtGui.QImage.Format_RGB888)
+                pix = QtGui.QPixmap.fromImage(img.copy())
+                if len(self._rcache) >= 4:
+                    self._rcache.pop(next(iter(self._rcache)))
+                self._rcache[key] = pix
         else:
             src = QtGui.QPixmap(wf.path)
             if self.rotation:
@@ -823,7 +835,8 @@ class PagePreview(QtWidgets.QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._schedule_render()
+        if self.wf is None or self.fit:
+            self._resize_timer.start()          # під час перетягування вікна малюємо один раз, а не на кожен піксель
 
     def showEvent(self, event):
         super().showEvent(event)

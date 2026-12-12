@@ -11,6 +11,7 @@ import gc
 import io
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from modules.common.crashlog import logger
@@ -171,6 +172,7 @@ def _process_pdf_core(
             in_range = (page_start is None or page_num >= page_start) and \
                        (page_end is None or page_num <= page_end)
 
+            t_page = time.perf_counter()
             page = thread_doc()[page_index]
             page_dpi = page_render_dpi(page, dpi)
             pix = page.get_pixmap(dpi=page_dpi)
@@ -212,6 +214,8 @@ def _process_pdf_core(
                         lines, ocr_score = ocr_lines_from_image(
                             pil_img, source_lang=source_lang)
             page = None
+            logger.info("Стор. %s: підготовка й розпізнавання %.1f с (%s dpi, рядків: %d)",
+                        page_num, time.perf_counter() - t_page, page_dpi, len(lines))
             return {
                 "page_num": page_num, "pil_img": pil_img, "img_bytes": img_bytes,
                 "lines": lines, "ocr_score": ocr_score, "dpi": page_dpi,

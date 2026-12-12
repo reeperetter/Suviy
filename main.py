@@ -7,6 +7,9 @@ import sys
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 # Попередження OpenMP ("Cannot form a team...") у збірці без консолі відкривають чорне вікно.
 os.environ.setdefault("KMP_WARNINGS", "0")
+# Після паралельної ділянки потоки OpenMP не "крутяться" в очікуванні (за замовчуванням ~200 мс):
+# на Windows це з'їдає ядра, і інтерфейс підвисає, поки йде переклад чи розпізнавання.
+os.environ.setdefault("KMP_BLOCKTIME", "0")
 
 # Пробний запуск CTranslate2 в окремому процесі (захист від аварій моделі): без Qt і журналу.
 if len(sys.argv) > 1 and sys.argv[1] == "--ct2-probe":

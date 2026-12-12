@@ -6,6 +6,7 @@ name самого файлу (без сторонніх бібліотек), TTC
 import hashlib
 import os
 import struct
+import threading
 import sys
 
 import pymupdf
@@ -117,6 +118,25 @@ def system_registry(refresh=False):
     return _cache["system"]
 
 
+def system_registry_ready():
+    return _cache["system"] is not None
+
+
+def warm_system_registry(on_done):
+    """Сканує системні шрифти у фоні (на Windows це сотні файлів - у GUI-потоці було б підвисання).
+    on_done() викликається з фонового потоку."""
+    if system_registry_ready():
+        on_done()
+        return
+
+    def work():
+        try:
+            system_registry()
+        finally:
+            on_done()
+    threading.Thread(target=work, daemon=True).start()
+
+
 def user_registry(paths):
     reg = {}
     for p in paths:
@@ -132,9 +152,10 @@ def user_paths(settings):
     return [p for p in (v or []) if p]
 
 
-def registry(settings=None):
-    """Усі доступні родини: системні + додані користувачем (останні мають пріоритет)."""
-    reg = {k: dict(v) for k, v in system_registry().items()}
+def registry(settings=None, wait=True):
+    """Усі доступні родини: системні + додані користувачем (останні мають пріоритет).
+    wait=False - без очікування сканування: поки воно не завершилось, лише користувацькі."""
+    reg = {k: dict(v) for k, v in system_registry().items()} if (wait or system_registry_ready()) else {}
     if settings is not None:
         for fam, files in user_registry(user_paths(settings)).items():
             reg.setdefault(fam, {}).update(files)

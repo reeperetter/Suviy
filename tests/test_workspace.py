@@ -1105,3 +1105,15 @@ def test_editor_markup_note_watermark_pagenum(qapp, tmp_path, monkeypatch):
     __import__("modules.workspace.ops", fromlist=["x"]).edit_pdf(act.src, str(out), act.edits)
     with pymupdf.open(out) as saved:
         assert len(saved) == 3 and "ІНШЕ" in saved[2].get_text() and list(saved[0].annots())
+
+
+def test_fonts_warm_in_background(monkeypatch):
+    import threading
+    from modules.workspace import fonts
+    monkeypatch.setitem(fonts._cache, "system", None)
+    monkeypatch.setattr(fonts, "_scan", lambda dirs: {"Fam": {"regular": "x.ttf"}})
+    assert fonts.registry(None, wait=False) == {}
+    ev = threading.Event()
+    fonts.warm_system_registry(ev.set)
+    assert ev.wait(5) and fonts.system_registry_ready()
+    assert "Fam" in fonts.registry(None, wait=False)

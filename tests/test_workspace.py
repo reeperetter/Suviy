@@ -1028,7 +1028,12 @@ def test_editor_erase_image_clipboard(qapp, tmp_path):
     act = page.current
     # гумка прибирає текст
     act.tool_buttons["erase"].click()
-    page.preview.shape_finished.emit("erase", [(0.0, 0.0), (1.0, 1.0)])
+    snake = []
+    for i in range(70):                              # змійка по всій сторінці: смуги ~12 pt при пензлі 14 pt
+        y = i / 69.0
+        snake += [(0.0, y), (1.0, y)] if i % 2 == 0 else [(1.0, y), (0.0, y)]
+    page.preview.shape_finished.emit("erase", snake)
+    assert act.edits[0]["points"] and act.edits[0]["width"] == 14.0
     assert act.edits[0]["kind"] == "erase" and "Hello" not in act.work[0].get_text()
     assert page.preview.view.outlines == [True]
     act.tool_buttons["select"].click()
@@ -1160,3 +1165,33 @@ def test_editor_search(qapp, tmp_path):
     act.tool_buttons["select"].click()
     page.action_buttons["print"].click()      # перемкнули дію: підсвітка зникає
     assert page.preview.view.found == []
+
+
+def test_text_underline_strike_and_brush_eraser(tmp_path):
+    from modules.workspace import ops
+    doc = pymupdf.open()
+    for rot in (0, 90):
+        pg = doc.new_page()
+        pg.set_rotation(rot)
+    base = {"src": None, "bbox": (72, 100, 400, 130), "text": "Підкреслений текст", "size": 14.0,
+            "family": "sans", "bold": False, "italic": False, "color": (0, 0, 0.8), "align": 0}
+    ops.apply_text_edits(doc, [dict(base, page=0, rotate=0, underline=True, strike=True),
+                               dict(base, page=1, rotate=90, underline=True, strike=True)])
+    assert "Підкреслений" in doc[0].get_text()
+    assert len(doc[0].get_drawings()) == 2                 # дві лінії: підкреслення й закреслення
+    assert len(doc[1].get_drawings()) >= 2                 # і на повернутій (текст переноситься на кілька рядків)
+    d = pymupdf.open()
+    p0 = d.new_page()
+    ops.apply_text_edits(d, [dict(base, page=0, rotate=0)])
+    assert len(p0.get_drawings()) == 0                     # без прапорців ліній немає
+    d2 = pymupdf.open()
+    q = d2.new_page()
+    q.insert_text((72, 100), "Hello brush", fontsize=20)
+    q.insert_text((72, 300), "Keep me", fontsize=20)
+    ops.apply_text_edits(d2, [{"page": 0, "kind": "erase", "src": None, "width": 16.0, "color": None,
+                               "points": [(60, 95), (200, 95)], "bbox": ops.shape_bbox([(60, 95), (200, 95)], 16.0)}])
+    txt = q.get_text()
+    assert "Hello" not in txt and "Keep me" in txt
+    rects = ops.brush_rects([(0, 0), (100, 0)], 10.0)
+    assert len(rects) >= 10 and all(abs(r.width - 10) < 1e-6 for r in rects)
+    assert ops.brush_rects([(5, 5), (5, 5)], 10.0)             # одиночний клік - одна пляма

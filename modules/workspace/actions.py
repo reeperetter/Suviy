@@ -979,6 +979,16 @@ class EditTextAction(Action):
         self.size_spin.setSuffix(" pt")
         self.bold = QtWidgets.QCheckBox("Ж")
         self.italic = QtWidgets.QCheckBox("К")
+        self.underline = QtWidgets.QCheckBox("П")
+        self.strike = QtWidgets.QCheckBox("З")
+        for cb, tip, setup in ((self.bold, "Жирний", lambda f: f.setBold(True)),
+                               (self.italic, "Курсив", lambda f: f.setItalic(True)),
+                               (self.underline, "Підкреслений", lambda f: f.setUnderline(True)),
+                               (self.strike, "Закреслений", lambda f: f.setStrikeOut(True))):
+            f = cb.font()
+            setup(f)
+            cb.setFont(f)
+            cb.setToolTip(tip)
         self.align = QtWidgets.QComboBox()
         for v, t in ((0, "Ліворуч"), (1, "По центру"), (2, "Праворуч")):
             self.align.addItem(t, v)
@@ -986,7 +996,8 @@ class EditTextAction(Action):
             cb.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(8)
         self.font_combo.setMinimumContentsLength(12)
-        for wdg in (self.font_combo, self.size_spin, self.color_btn, self.bold, self.italic, self.align):
+        for wdg in (self.font_combo, self.size_spin, self.color_btn, self.bold, self.italic,
+                    self.underline, self.strike, self.align):
             frow.addWidget(wdg)
             wdg.setEnabled(False)
         lay.addLayout(frow)
@@ -1168,9 +1179,8 @@ class EditTextAction(Action):
     # --- малювання -------------------------------------------------------------
     TOOLS = (("select", "Вибір"), ("pen", "Олівець"), ("line", "Лінія"), ("arrow", "Стрілка"),
              ("rect", "Прямокутник"), ("ellipse", "Еліпс"), ("marker", "Маркер"), ("erase", "Гумка"),
-             ("highlight", "Виділення"), ("underline", "Підкреслення"), ("strike", "Закреслення"),
-             ("note", "Нотатка"))
-    DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0), "erase": ((0.88, 0.0, 0.0), 1.0),
+             ("highlight", "Виділення"), ("note", "Нотатка"))
+    DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0), "erase": ((0.88, 0.0, 0.0), 14.0),
                      "highlight": ((1.0, 0.9, 0.0), 1.0), "underline": ((0.88, 0.0, 0.0), 1.0),
                      "strike": ((0.88, 0.0, 0.0), 1.0), "note": ((1.0, 0.85, 0.2), 1.0)}
     CLIP_MIME = "application/x-suviy-edits"
@@ -1190,11 +1200,10 @@ class EditTextAction(Action):
             b.setCheckable(True)
             set_icon(b, "tool_" + key, size=16)
             b.setToolTip({"select": "Вибір і редагування тексту",
-                          "erase": "Гумка: обведіть область - текст, картинки й лінії в ній зникнуть. "
-                                   "Для скану місце зафарбується кольором фону (або вашим, якщо ввімкнено «Заливка»).",
+                          "erase": "Гумка: проведіть мишею, як пензлем (товщина - поле «pt» нижче). Текст, "
+                                   "картинки й лінії під слідом зникнуть. Місце зафарбується кольором фону "
+                                   "довкола (або вашим, якщо ввімкнено «Заливка»).",
                           "highlight": "Обведіть текст - він буде виділений кольором (справжня анотація PDF)",
-                          "underline": "Обведіть текст - він буде підкреслений",
-                          "strike": "Обведіть текст - він буде закреслений",
                           "note": "Потягніть мишею там, де має бути нотатка, і введіть її текст"
                           }.get(key, "Малювання: потягніть мишею по сторінці"))
             self.tool_group.addButton(b)
@@ -1239,7 +1248,9 @@ class EditTextAction(Action):
 
     def _style_tuple(self):
         fill = QtGui.QColor.fromRgbF(*self.fill) if self.fill_check.isChecked() and self.tool in ("rect", "ellipse") else None
-        if self.tool in ("erase", "highlight", "underline", "strike", "note"):
+        if self.tool == "erase":
+            return (QtGui.QColor(224, 60, 60), float(self.width_spin.value()), None, 0.45)
+        if self.tool in ("highlight", "note"):
             return (QtGui.QColor(*(round(v * 255) for v in self.stroke)), 1.0, None, 1.0)
         return (QtGui.QColor.fromRgbF(*self.stroke), float(self.width_spin.value()), fill, self._opacity())
 
@@ -1315,7 +1326,7 @@ class EditTextAction(Action):
         for x, y in pts:
             vx, vy = self.preview.frac_to_page((x, y, x, y))[:2]
             pg.append(tuple(pymupdf.Point(vx, vy) * page.derotation_matrix))
-        if tool in ("highlight", "underline", "strike", "note"):
+        if tool in ("highlight", "note"):
             xs, ys = [p[0] for p in (pg[0], pg[-1])], [p[1] for p in (pg[0], pg[-1])]
             if tool == "note":
                 text, ok = QtWidgets.QInputDialog.getMultiLineText(self.btn_note_dummy(), "Нотатка", "Текст нотатки:")
@@ -1334,8 +1345,12 @@ class EditTextAction(Action):
                 self._after_edits_changed()
             return
         if tool == "erase":
-            xs, ys = [p[0] for p in (pg[0], pg[-1])], [p[1] for p in (pg[0], pg[-1])]
-            e = {"kind": "erase", "page": pno, "src": None, "bbox": (min(xs), min(ys), max(xs), max(ys)),
+            width = float(self.width_spin.value())
+            if len(pg) > 400:
+                step = len(pg) / 400.0
+                pg = [pg[int(i * step)] for i in range(400)] + [pg[-1]]
+            e = {"kind": "erase", "page": pno, "src": None, "points": pg, "width": width,
+                 "bbox": ops.shape_bbox(pg, width),
                  "color": tuple(self.fill) if self.fill_check.isChecked() else None}
             before = self.session.snapshot()
             idx = self.session.add(e)
@@ -1386,6 +1401,7 @@ class EditTextAction(Action):
             fam = "sans"
         e = {"page": pno, "bbox": tuple(view * page.derotation_matrix), "src": None, "text": "Новий текст",
              "size": size, "family": fam, "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
+             "underline": self.underline.isChecked(), "strike": self.strike.isChecked(),
              "color": tuple(self.color), "align": self.align.currentData() or 0, "rotate": page.rotation % 360}
         before = self.session.snapshot()
         idx = self.session.add(e)
@@ -1574,8 +1590,9 @@ class EditTextAction(Action):
         if fam in ("auto", "__add__", None):
             fam = "sans"
         e = {"page": pno, "bbox": tuple(view & r), "src": None, "text": text, "size": size, "family": fam,
-             "bold": self.bold.isChecked(), "italic": self.italic.isChecked(), "color": tuple(self.color),
-             "align": 0, "rotate": page.rotation % 360}
+             "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
+             "underline": self.underline.isChecked(), "strike": self.strike.isChecked(),
+             "color": tuple(self.color), "align": 0, "rotate": page.rotation % 360}
         before = self.session.snapshot()
         idx = self.session.add(e)
         if self._commit_or_rollback(before, idx) and idx in self.obj_map:
@@ -1859,7 +1876,7 @@ class EditTextAction(Action):
 
     def _load_other(self, e):
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
             wdg.setEnabled(False)
         if e.get("kind") in ("markup", "note"):
             self.stroke = tuple(e.get("color", self.stroke))
@@ -1876,7 +1893,7 @@ class EditTextAction(Action):
     def _load_shape(self, e):
         """Вибрана фігура: показуємо її лінію/заливку, текстові поля вимикаємо."""
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
             wdg.setEnabled(False)
         self._loading = True
         self.stroke = tuple(e.get("color", (0, 0, 0)))
@@ -1897,7 +1914,7 @@ class EditTextAction(Action):
         if not is_text(e):
             return self._load_other(e)
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
             wdg.setEnabled(True)
         self.color = tuple(e.get("color", (0, 0, 0)))
         self._paint_color()
@@ -1907,6 +1924,8 @@ class EditTextAction(Action):
         self.font_combo.setCurrentIndex(max(i, 0))
         self.bold.setChecked(bool(e.get("bold")))
         self.italic.setChecked(bool(e.get("italic")))
+        self.underline.setChecked(bool(e.get("underline")))
+        self.strike.setChecked(bool(e.get("strike")))
         j = self.align.findData(e.get("align", 0))
         self.align.setCurrentIndex(max(j, 0))
         self.info.setText("Виправлений текст: перетягніть рамку, щоб перемістити, потягніть за "
@@ -1914,7 +1933,7 @@ class EditTextAction(Action):
 
     def _set_editor(self, reg):
         for wdg in (self.text_edit, self.font_combo, self.size_spin, self.color_btn, self.bold,
-                    self.italic, self.align, self.btn_apply):
+                    self.italic, self.underline, self.strike, self.align, self.btn_apply):
             wdg.setEnabled(reg is not None)
         if reg is None:
             self.text_edit.setPlainText("")
@@ -1927,6 +1946,8 @@ class EditTextAction(Action):
         self.font_combo.setCurrentIndex(0)
         self.bold.setChecked(bold)
         self.italic.setChecked(italic)
+        self.underline.setChecked(False)
+        self.strike.setChecked(False)
         self.align.setCurrentIndex(self._guess_align(reg))
         self.info.setText(f"Шрифт у файлі: {reg['font']}, {reg['size']:.1f} pt. Виправте текст і застосуйте.")
         self.text_edit.setFocus()
@@ -1947,7 +1968,8 @@ class EditTextAction(Action):
             fam = ops.guess_font(reg["font"], reg["flags"])[0]
         return {"page": self._page_no(), "bbox": reg["bbox"], "text": self.text_edit.toPlainText().rstrip(),
                 "size": float(self.size_spin.value()), "family": fam, "bold": self.bold.isChecked(),
-                "italic": self.italic.isChecked(), "color": reg["color"], "align": self.align.currentData(),
+                "italic": self.italic.isChecked(), "underline": self.underline.isChecked(),
+                "strike": self.strike.isChecked(), "color": reg["color"], "align": self.align.currentData(),
                 "rotate": reg["rotate"]}
 
     def _edit_from_panel(self, base):
@@ -1958,6 +1980,7 @@ class EditTextAction(Action):
         return {"page": self._page_no(), "bbox": base["bbox"], "src": base.get("src", base["bbox"]),
                 "text": self.text_edit.toPlainText().rstrip(), "size": float(self.size_spin.value()),
                 "family": fam, "bold": self.bold.isChecked(), "italic": self.italic.isChecked(),
+                "underline": self.underline.isChecked(), "strike": self.strike.isChecked(),
                 "color": tuple(self.color), "align": self.align.currentData(), "rotate": base["rotate"]}
 
     def apply_edit(self):

@@ -247,18 +247,30 @@ def _has_hidden_text(page, rect):
         return False
 
 
-def sample_page_bg(page, rect, dpi=96):
-    """Колір фону довкола області rect (координати неповернутої сторінки) за картинкою сторінки."""
+def bg_sampler(page, dpi=96):
+    """Повертає функцію rect -> колір фону довкола області (координати неповернутої сторінки).
+    Сторінка рендериться один раз."""
     from PIL import Image
     sc = dpi / 72.0
     try:
         pix = page.get_pixmap(dpi=dpi)
         img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples) if pix.n == 3 \
             else Image.frombytes("RGB", (pix.width, pix.height), pymupdf.Pixmap(pymupdf.csRGB, pix).samples)
-        view = pymupdf.Rect(rect) * page.rotation_matrix
-        return sample_bg_color(img, (view.x0 * sc, view.y0 * sc, view.x1 * sc, view.y1 * sc))
     except Exception:
-        return (1, 1, 1)
+        return lambda rect: (1, 1, 1)
+
+    def sample(rect):
+        try:
+            view = pymupdf.Rect(rect) * page.rotation_matrix
+            return sample_bg_color(img, (view.x0 * sc, view.y0 * sc, view.x1 * sc, view.y1 * sc))
+        except Exception:
+            return (1, 1, 1)
+    return sample
+
+
+def sample_page_bg(page, rect, dpi=96):
+    """Колір фону довкола області rect (координати неповернутої сторінки) за картинкою сторінки."""
+    return bg_sampler(page, dpi)(rect)
 
 
 def _paint_over_scan(page, rect, rotate, others, dpi=96):
@@ -326,24 +338,101 @@ def apply_text_edit(page, edit):
     else:
         box.x0 -= extra
     color = tuple(edit.get("color", (0, 0, 0)))
+    decor = bool(edit.get("underline") or edit.get("strike"))
+    before = _span_keys(page) if decor else None
     if src is None:                       # новий текстовий блок: кегль незмінний, рамка росте
         _insert_growing(page, rect, text, size, kw, color, edit.get("align", 0), rotate)
-        return
-    _insert_fitted(page, box, text, size, kw, color, edit.get("align", 0), rotate, others)
+    else:
+        _insert_fitted(page, box, text, size, kw, color, edit.get("align", 0), rotate, others)
+    if decor:
+        _decorate_new_text(page, before, color, bool(edit.get("underline")), bool(edit.get("strike")))
+
+
+def _text_spans(page):
+    for b in page.get_text("dict").get("blocks", []):
+        if b.get("type") != 0:
+            continue
+        for ln in b["lines"]:
+            for sp in ln["spans"]:
+                if sp["text"].strip():
+                    yield sp, ln["dir"]
+
+
+def _span_key(sp):
+    return (tuple(round(v, 1) for v in sp["bbox"]), sp["text"])
+
+
+def _span_keys(page):
+    return {_span_key(sp) for sp, _d in _text_spans(page)}
+
+
+def _decorate_new_text(page, before, color, underline, strike):
+    """Підкреслення / закреслення нового тексту: лінії під кожним доданим фрагментом.
+    Працює для будь-якого повороту сторінки (напрям рядка береться з самого тексту)."""
+    for sp, d in _text_spans(page):
+        if _span_key(sp) in before:
+            continue
+        o, dv = pymupdf.Point(sp["origin"]), pymupdf.Point(d)
+        down = pymupdf.Point(-dv.y, dv.x)
+        r = pymupdf.Rect(sp["bbox"])
+        ts = [(c.x * dv.x + c.y * dv.y) for c in (r.tl, r.tr, r.bl, r.br)]
+        o_t = o.x * dv.x + o.y * dv.y
+        a, b = o + dv * (min(ts) - o_t), o + dv * (max(ts) - o_t)
+        size = float(sp["size"])
+        width = max(0.5, size / 18)
+        if underline:
+            off = down * (size * 0.13)
+            page.draw_line(a + off, b + off, color=color, width=width, overlay=True)
+        if strike:
+            off = down * (-size * 0.30)
+            page.draw_line(a + off, b + off, color=color, width=width, overlay=True)
 
 
 SHAPES = ("pen", "marker", "line", "arrow", "rect", "ellipse")
 
 
+def brush_rects(points, width, max_rects=600):
+    """Квадрати зі стороною width уздовж ламаної points - «слід» пензля гумки."""
+    pts = [tuple(p) for p in points]
+    if not pts:
+        return []
+    step = max(width * 0.35, 1.0)
+    total = sum(((pts[i + 1][0] - pts[i][0]) ** 2 + (pts[i + 1][1] - pts[i][1]) ** 2) ** 0.5
+                for i in range(len(pts) - 1))
+    step = max(step, total / max_rects)
+    centers = [pts[0]]
+    carry = 0.0
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        seg = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+        pos = step - carry
+        while pos <= seg:
+            t = pos / seg
+            centers.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+            pos += step
+        carry = seg - (pos - step)
+    if centers[-1] != pts[-1]:
+        centers.append(pts[-1])
+    h = width / 2
+    return [pymupdf.Rect(x - h, y - h, x + h, y + h) for x, y in centers]
+
+
 def apply_erase(page, e):
-    """Гумка: прибирає з області текст, піксели зображень (скан) і лінії, що цілком у ній,
-    а місце заливає кольором e['color'] або (якщо None) кольором фону довкола."""
-    rect = pymupdf.Rect(e["bbox"]) & (page.rect * page.derotation_matrix)
-    if rect.is_empty or rect.width < 0.5 or rect.height < 0.5:
+    """Гумка: прибирає текст, піксели зображень (скан) і лінії, що цілком потрапили під слід пензля
+    (e['points'] + e['width']) або в рамку e['bbox'], а місце заливає кольором e['color']
+    або (якщо None) кольором фону довкола."""
+    bounds = page.rect * page.derotation_matrix
+    if e.get("points"):
+        rects = brush_rects(e["points"], float(e.get("width", 12.0)))
+    else:
+        rects = [pymupdf.Rect(e["bbox"])]
+    rects = [r & bounds for r in rects]
+    rects = [r for r in rects if not r.is_empty and r.width >= 0.5 and r.height >= 0.5]
+    if not rects:
         return
     color = e.get("color")
-    fill = tuple(color) if color else sample_page_bg(page, rect)
-    page.add_redact_annot(rect, fill=fill)
+    sample = None if color else bg_sampler(page)
+    for r in rects:
+        page.add_redact_annot(r, fill=tuple(color) if color else sample(r))
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED)
 

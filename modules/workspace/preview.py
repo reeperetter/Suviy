@@ -111,11 +111,11 @@ class _PageLabel(QtWidgets.QLabel):
         pen = QtGui.QPen(c, max(1.0, width * self.px_per_pt), QtCore.Qt.SolidLine, QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
         p.setPen(pen)
         tool = self.draw_tool
-        if tool in ("pen", "marker"):
+        if tool in ("pen", "marker", "erase"):
             p.drawPolyline(QtGui.QPolygonF(pts))
         elif tool in ("line", "arrow") and len(pts) >= 2:
             p.drawLine(pts[0], pts[-1])
-        elif tool in ("rect", "ellipse", "erase", "highlight", "underline", "strike", "note") and len(pts) >= 2:
+        elif tool in ("rect", "ellipse", "highlight", "note") and len(pts) >= 2:
             if tool not in ("rect", "ellipse"):
                 pen.setStyle(QtCore.Qt.DashLine)
                 pen.setWidthF(1.5)
@@ -350,7 +350,7 @@ class _PageLabel(QtWidgets.QLabel):
         if self._drawing is not None:
             pt = self._to_frac(QtCore.QPointF(e.pos()))
             pt = (min(max(pt.x(), 0.0), 1.0), min(max(pt.y(), 0.0), 1.0))
-            if self.draw_tool in ("pen", "marker"):
+            if self.draw_tool in ("pen", "marker", "erase"):
                 lx, ly = self._drawing[-1]
                 if abs(pt[0] - lx) + abs(pt[1] - ly) > 0.0015:
                     self._drawing.append(pt)
@@ -442,7 +442,9 @@ class _PageLabel(QtWidgets.QLabel):
             pts, self._drawing = self._drawing, None
             self.update()
             span = max((abs(x - pts[0][0]) + abs(y - pts[0][1]) for x, y in pts), default=0)
-            if len(pts) >= 2 and span > 0.003:
+            if self.draw_tool == "erase" and pts:           # одиночний клік гумкою стирає пляму розміром із пензель
+                self.shape_drawn.emit(self.draw_tool, pts if len(pts) >= 2 else [pts[0], pts[0]])
+            elif len(pts) >= 2 and span > 0.003:
                 self.shape_drawn.emit(self.draw_tool, pts)
             return
         if self._obj_drag is not None and e.button() == QtCore.Qt.LeftButton:

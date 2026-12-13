@@ -1241,3 +1241,34 @@ def test_blurred_text_edit_and_estimate(tmp_path):
     r.set_rotation(90)
     ops.apply_text_edits(d3, [dict(e, page=1, rotate=90, blur=1.5)])
     assert len(r.get_images()) == 1 and "Edited" in r.get_text().replace("\n", "")
+
+
+def test_inline_text_editing_on_page(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "e.pdf")])
+    page.action_buttons["edit"].click()
+    act = _pick(page, "Hello")
+    view = page.preview.view
+    assert view.inline_active() and page.preview.inline_editor_active()
+    ed = view._inline
+    assert ed.toPlainText() == "Hello old world" and ed.width() > 40 and ed.font().pixelSize() >= 6
+    # те, що пишемо на сторінці, потрапляє в спільний документ панелі
+    ed.setPlainText("Hello new world")
+    assert act.text_edit.toPlainText() == "Hello new world"
+    # Ctrl+Enter застосовує, редактор закривається
+    view.inline_committed.emit()
+    assert act.edits and act.edits[0]["text"] == "Hello new world"
+    assert not view.inline_active()
+    assert "Hello new world" in act.work[0].get_text()
+    # подвійний клік по правці - знову редагуємо на сторінці; Esc закриває без змін
+    page.preview.object_activated.emit(0)
+    assert view.inline_active() and view._inline.toPlainText() == "Hello new world"
+    view.inline_cancelled.emit()
+    assert not view.inline_active() and len(act.edits) == 1
+    # зміна форматування оновлює шрифт редактора
+    page.preview.object_activated.emit(0)
+    before = view._inline.font().bold()
+    act.bold.setChecked(not before)
+    assert view._inline.font().bold() != before
+    # вибір малювального інструмента ховає редактор
+    act.tool_buttons["pen"].click()
+    assert not view.inline_active()

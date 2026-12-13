@@ -847,6 +847,9 @@ class EditTextAction(Action):
         preview.set_pick_mode(True)
         preview.region_picked.connect(self._picked)
         preview.object_selected.connect(self._object_selected)
+        preview.object_activated.connect(self._object_activated)
+        preview.inline_committed.connect(self.apply_edit)
+        preview.inline_cancelled.connect(self._hide_inline)
         preview.object_moved.connect(self._object_moved)
         preview.place_requested.connect(self._place_text)
         preview.shape_finished.connect(self._shape_drawn)
@@ -867,6 +870,9 @@ class EditTextAction(Action):
         try:
             preview.region_picked.disconnect(self._picked)
             preview.object_selected.disconnect(self._object_selected)
+            preview.object_activated.disconnect(self._object_activated)
+            preview.inline_committed.disconnect(self.apply_edit)
+            preview.inline_cancelled.disconnect(self._hide_inline)
             preview.object_moved.disconnect(self._object_moved)
             preview.place_requested.disconnect(self._place_text)
             preview.shape_finished.disconnect(self._shape_drawn)
@@ -876,6 +882,7 @@ class EditTextAction(Action):
         preview.set_place_mode(False)
         preview.set_draw_tool(None)
         preview.set_found([], -1)
+        preview.hide_inline_editor()
         for sc in self._shortcuts:
             sc.setEnabled(False)
             sc.deleteLater()
@@ -966,6 +973,7 @@ class EditTextAction(Action):
         self.font_combo = QtWidgets.QComboBox()
         self._fill_fonts()
         self.font_combo.activated.connect(self._font_activated)
+        self.font_combo.currentIndexChanged.connect(self._refresh_inline)
         self.color = (0.0, 0.0, 0.0)
         self.color_btn = QtWidgets.QPushButton("")
         self.color_btn.setObjectName("BtnSecondary")
@@ -981,6 +989,9 @@ class EditTextAction(Action):
         self.italic = QtWidgets.QCheckBox("К")
         self.underline = QtWidgets.QCheckBox("П")
         self.strike = QtWidgets.QCheckBox("З")
+        for cb in (self.bold, self.italic, self.underline, self.strike):
+            cb.toggled.connect(self._refresh_inline)
+        self.size_spin.valueChanged.connect(self._refresh_inline)
         for cb, tip, setup in ((self.bold, "Жирний", lambda f: f.setBold(True)),
                                (self.italic, "Курсив", lambda f: f.setItalic(True)),
                                (self.underline, "Підкреслений", lambda f: f.setUnderline(True)),
@@ -1189,6 +1200,46 @@ class EditTextAction(Action):
     def _paint_color(self):
         r, g, b = (round(v * 255) for v in self.color)
         self.color_btn.setStyleSheet(f"background-color: rgb({r},{g},{b}); border: 1px solid #888;")
+        self._refresh_inline()
+
+    # --- редагування прямо на сторінці ------------------------------------------
+    def _inline_font(self):
+        f = QtGui.QFont()
+        fam = self.font_combo.currentData()
+        if isinstance(fam, str) and fam.startswith(fonts.SYS_PREFIX):
+            f.setFamily(fam[len(fonts.SYS_PREFIX):])
+        f.setBold(self.bold.isChecked())
+        f.setItalic(self.italic.isChecked())
+        f.setUnderline(self.underline.isChecked())
+        f.setStrikeOut(self.strike.isChecked())
+        return f
+
+    def _show_inline(self, bbox, rotate):
+        """Поле редагування поверх тексту на сторінці (лише для горизонтального тексту на неповернутій сторінці)."""
+        if self.preview is None or self.work is None or not len(self.work):
+            return
+        page = self.work[min(self._page_no(), len(self.work) - 1)]
+        if page.rotation % 360 or rotate % 360:
+            return self._hide_inline()
+        rect = tuple(pymupdf.Rect(bbox) * page.rotation_matrix)
+        self.preview.show_inline_editor(rect, float(self.size_spin.value()), self._inline_font(),
+                                        QtGui.QColor.fromRgbF(*self.color), self.text_edit.document())
+
+    def _hide_inline(self):
+        if self.preview is not None:
+            self.preview.hide_inline_editor()
+
+    def _refresh_inline(self, *_):
+        if getattr(self, "preview", None) is not None and self.preview.inline_editor_active():
+            self.preview.update_inline_editor(float(self.size_spin.value()), self._inline_font(),
+                                              QtGui.QColor.fromRgbF(*self.color))
+
+    def _object_activated(self, k):
+        """Подвійний клік на виправленому тексті: редагуємо його прямо на сторінці."""
+        self._object_selected(k)
+        if 0 <= self.sel_edit < len(self.edits) and is_text(self.edits[self.sel_edit]):
+            e = self.edits[self.sel_edit]
+            self._show_inline(e["bbox"], e.get("rotate", 0))
 
     def _toggle_place(self, on):
         if self.preview is not None:
@@ -1278,6 +1329,8 @@ class EditTextAction(Action):
         if key == self.tool:
             return
         self._tool_style[self.tool] = (self.stroke, self.width_spin.value())
+        if key != "select":
+            self._hide_inline()
         self.tool = key
         if key != "select":
             stroke, width = self._tool_style.get(key) or self.DEFAULT_STYLE.get(key) or (self.stroke, self.width_spin.value())
@@ -1430,6 +1483,7 @@ class EditTextAction(Action):
             self._object_selected(self.obj_map.index(idx)) if idx in self.obj_map else None
             self.text_edit.setFocus()
             self.text_edit.selectAll()
+            self._show_inline(e["bbox"], e.get("rotate", 0))
 
     # --- зображення, підпис, буфер обміну ----------------------------------------
     def _tmp(self, name):
@@ -1884,6 +1938,7 @@ class EditTextAction(Action):
         """Клацнули на рамку виправленого тексту (k - номер серед рамок сторінки)."""
         if not (0 <= k < len(self.obj_map)):
             return
+        self._hide_inline()
         self.sel = -1
         self.preview.select_region(-1)
         self.sel_edit = self.obj_map[k]
@@ -1982,6 +2037,7 @@ class EditTextAction(Action):
             wdg.setEnabled(reg is not None)
         if reg is None:
             self.text_edit.setPlainText("")
+            self._hide_inline()
             return
         fam, bold, italic = ops.guess_font(reg["font"], reg["flags"])
         self.color = tuple(reg["color"])
@@ -1995,8 +2051,10 @@ class EditTextAction(Action):
         self.strike.setChecked(False)
         self.blur_spin.setValue(self._estimate_blur(reg["bbox"]))     # підбираємо під розмитість оригіналу
         self.align.setCurrentIndex(self._guess_align(reg))
-        self.info.setText(f"Шрифт у файлі: {reg['font']}, {reg['size']:.1f} pt. Виправте текст і застосуйте.")
+        self.info.setText(f"Шрифт у файлі: {reg['font']}, {reg['size']:.1f} pt. Пишіть прямо на сторінці "
+                          f"(Ctrl+Enter - застосувати, Esc - закрити) або в полі нижче.")
         self.text_edit.setFocus()
+        self._show_inline(reg["bbox"], reg["rotate"])
 
     def _guess_align(self, reg):
         if reg["rotate"] or reg["lines"] > 1 or self.work is None:

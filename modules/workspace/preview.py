@@ -26,6 +26,27 @@ def convert_for_preview(path, out_pdf):
         cv.office_to_pdf(path, out_pdf, fit="width")
 
 
+class _InlineEdit(QtWidgets.QPlainTextEdit):
+    """Редактор тексту прямо на сторінці: Ctrl+Enter - застосувати, Esc - закрити."""
+    committed = QtCore.pyqtSignal()
+    cancelled = QtCore.pyqtSignal()
+
+    def event(self, e):
+        if e.type() == QtCore.QEvent.ShortcutOverride:      # клавіші належать редактору, а не гарячим клавішам дії
+            e.accept()
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if e.key() == QtCore.Qt.Key_Escape:
+            self.cancelled.emit()
+            return e.accept()
+        if e.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and e.modifiers() & QtCore.Qt.ControlModifier:
+            self.committed.emit()
+            return e.accept()
+        super().keyPressEvent(e)
+
+
 class _PageLabel(QtWidgets.QLabel):
     """Показує сторінку; у режимі обрізки дозволяє малювати/рухати/змінювати
     рамку. Рамка зберігається в частках розміру сторінки (0..1)."""
@@ -33,6 +54,9 @@ class _PageLabel(QtWidgets.QLabel):
     panned = QtCore.pyqtSignal(int, int)        # зсув у пікселях (dx, dy)
     double_clicked = QtCore.pyqtSignal()
     region_clicked = QtCore.pyqtSignal(int)     # індекс вибраної текстової області або -1
+    object_activated = QtCore.pyqtSignal(int)   # подвійний клік на об'єкті-правці
+    inline_committed = QtCore.pyqtSignal()
+    inline_cancelled = QtCore.pyqtSignal()
     object_clicked = QtCore.pyqtSignal(int)     # індекс вибраного об'єкта (правки)
     object_changed = QtCore.pyqtSignal(int, object)   # індекс, нова рамка (частки сторінки: l, t, r, b)
     place_clicked = QtCore.pyqtSignal(float, float)   # клік у режимі розміщення (частки сторінки)
@@ -294,7 +318,74 @@ class _PageLabel(QtWidgets.QLabel):
         return b in (QtCore.Qt.MiddleButton, QtCore.Qt.RightButton) or \
             (b == QtCore.Qt.LeftButton and not self.crop_enabled)
 
+    # --- редагування тексту прямо на сторінці -------------------------------------
+    def show_inline(self, frac, font, color, document):
+        """frac - QRectF у частках сторінки; font - QFont (піксельний розмір уже під масштаб)."""
+        self.hide_inline()
+        ed = _InlineEdit(self)
+        ed.setDocument(document)
+        ed.document().setDocumentMargin(1)
+        ed.setFont(font)
+        ed.setFrameShape(QtWidgets.QFrame.NoFrame)
+        ed.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        ed.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        ed.committed.connect(self.inline_committed.emit)
+        ed.cancelled.connect(self.inline_cancelled.emit)
+        self._inline, self._inline_frac, self._inline_color = ed, QtCore.QRectF(frac), QtGui.QColor(color)
+        self._place_inline()
+        ed.show()
+        ed.setFocus()
+        ed.selectAll() if document.isEmpty() or document.toPlainText() == "Новий текст" else None
+
+    def hide_inline(self):
+        ed = getattr(self, "_inline", None)
+        if ed is not None:
+            ed.hide()
+            ed.setDocument(QtGui.QTextDocument(ed))      # відчіпляємося від спільного документа
+            ed.deleteLater()
+        self._inline = None
+
+    def inline_active(self):
+        return getattr(self, "_inline", None) is not None
+
+    def update_inline_font(self, font, color):
+        ed = getattr(self, "_inline", None)
+        if ed is not None:
+            ed.setFont(font)
+            self._inline_color = QtGui.QColor(color)
+            self._place_inline()
+
+    def _place_inline(self):
+        ed = getattr(self, "_inline", None)
+        if ed is None:
+            return
+        r = self._to_px(self._inline_frac)
+        pm = self.pixmap()
+        bg = QtGui.QColor("white")
+        if pm is not None and not pm.isNull():
+            pr = self._pix_rect()
+            x = int(min(max(r.left() + 3 - pr.x(), 0), pm.width() - 1))
+            y = int(min(max(r.top() + 3 - pr.y(), 0), pm.height() - 1))
+            bg = QtGui.QColor(pm.toImage().pixel(x, y))
+        c = self._inline_color
+        ed.setStyleSheet(f"QPlainTextEdit {{ background: {bg.name()}; color: {c.name()}; "
+                         f"border: 1px solid #B0652A; selection-background-color: #B0652A; }}")
+        h = max(r.height(), ed.fontMetrics().lineSpacing() + 4)
+        ed.setGeometry(int(r.left()) - 1, int(r.top()) - 1, max(int(r.width()) + 2, 60), int(h) + 2)
+        doc_h = ed.document().size().height()
+        if doc_h > ed.height():
+            ed.setFixedHeight(int(doc_h) + 6)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_inline()
+
     def mouseDoubleClickEvent(self, e):
+        if e.button() == QtCore.Qt.LeftButton and self.objects and not self.draw_tool:
+            idx, _mode = self._obj_hit(e.pos())
+            if idx >= 0:
+                self.object_activated.emit(idx)
+                return
         if e.button() == QtCore.Qt.LeftButton and not self.crop_enabled and not self.pick_enabled:
             self.double_clicked.emit()
         else:
@@ -486,6 +577,9 @@ class PagePreview(QtWidgets.QWidget):
     page_changed = QtCore.pyqtSignal(int)
     region_picked = QtCore.pyqtSignal(int)
     object_selected = QtCore.pyqtSignal(int)
+    object_activated = QtCore.pyqtSignal(int)    # подвійний клік на об'єкті-правці
+    inline_committed = QtCore.pyqtSignal()
+    inline_cancelled = QtCore.pyqtSignal()
     object_moved = QtCore.pyqtSignal(int, object)
     place_requested = QtCore.pyqtSignal(float, float)
     shape_finished = QtCore.pyqtSignal(str, object)
@@ -522,6 +616,9 @@ class PagePreview(QtWidgets.QWidget):
         self.view.double_clicked.connect(self.toggle_fit)
         self.view.region_clicked.connect(self.region_picked.emit)
         self.view.object_clicked.connect(self.object_selected.emit)
+        self.view.object_activated.connect(self.object_activated.emit)
+        self.view.inline_committed.connect(self.inline_committed.emit)
+        self.view.inline_cancelled.connect(self.inline_cancelled.emit)
         self.view.object_changed.connect(self.object_moved.emit)
         self.view.place_clicked.connect(self.place_requested.emit)
         self.view.shape_drawn.connect(self.shape_finished.emit)
@@ -680,6 +777,30 @@ class PagePreview(QtWidgets.QWidget):
         w, h = max(r.width, 1e-6), max(r.height, 1e-6)
         self.view.set_objects([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
                                for (x0, y0, x1, y1) in rects], selected, outlines)
+
+    def show_inline_editor(self, rect, size_pt, font, color, document):
+        """Редактор тексту поверх сторінки. rect - у координатах поточної (повернутої) сторінки;
+        size_pt - кегль у пунктах (для масштабу), font - QFont, color - колір тексту."""
+        r = self._doc[self.page].rect
+        w, h = max(r.width, 1e-6), max(r.height, 1e-6)
+        x0, y0, x1, y1 = rect
+        f = QtGui.QFont(font)
+        f.setPixelSize(max(6, round(size_pt * self.view.px_per_pt)))
+        self._inline_pt, self._inline_font, self._inline_color = size_pt, font, color
+        self.view.show_inline(QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h),
+                              f, color, document)
+
+    def hide_inline_editor(self):
+        self.view.hide_inline()
+
+    def inline_editor_active(self):
+        return self.view.inline_active()
+
+    def update_inline_editor(self, size_pt, font, color):
+        f = QtGui.QFont(font)
+        f.setPixelSize(max(6, round(size_pt * self.view.px_per_pt)))
+        self._inline_pt, self._inline_font, self._inline_color = size_pt, font, color
+        self.view.update_inline_font(f, color)
 
     def set_found(self, rects, current=-1):
         """rects - прямокутники знайденого тексту у координатах поточної (повернутої) сторінки."""
@@ -860,6 +981,8 @@ class PagePreview(QtWidgets.QWidget):
         self.view.setText("")
         self.view.setPixmap(pix)
         self.view.setFixedSize(pix.size())
+        if self.view.inline_active():                  # масштаб змінився - перераховуємо шрифт редактора
+            self.update_inline_editor(self._inline_pt, self._inline_font, self._inline_color)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

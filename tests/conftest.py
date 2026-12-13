@@ -37,3 +37,11 @@ def make_pdf(tmp_path):
         doc.close()
         return path
     return _make
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _fonts_warm():
+    """Фонове сканування шрифтів не має працювати під час завершення інтерпретатора."""
+    from modules.workspace import fonts
+    fonts.system_registry()
+    yield

@@ -1089,6 +1089,11 @@ def test_editor_markup_note_watermark_pagenum(qapp, tmp_path, monkeypatch):
     act.stroke = (0.0, 0.6, 0.0)
     act._style_changed()
     assert act.edits[-1]["color"] == (0.0, 0.6, 0.0)
+    # подвійний клік по нотатці змінює її текст
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getMultiLineText", lambda *a, **k: ("Нова версія", True))
+    page.preview.object_activated.emit(act.obj_map.index(len(act.edits) - 1))
+    assert act.edits[-1]["text"] == "Нова версія"
+    assert any("Нова версія" in (a.info.get("content") or "") for a in act.work[0].annots())
     # водяний знак і нумерація - одним кроком, не вибираються об'єктами
     n = len(act.edits)
     act.edit_global("watermark", {"text": "ЧЕРНЕТКА", "size": 60.0, "opacity": 0.3, "angle": 45.0,
@@ -1272,3 +1277,23 @@ def test_inline_text_editing_on_page(qapp, tmp_path):
     # вибір малювального інструмента ховає редактор
     act.tool_buttons["pen"].click()
     assert not view.inline_active()
+
+
+def test_global_dialog_has_live_preview(qapp, tmp_path):
+    from PyQt5 import QtCore, QtWidgets
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "g.pdf", 2, "Hello old world")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    seen = {}
+
+    def close_it():
+        dlg = QtWidgets.QApplication.activeModalWidget()
+        labels = [w for w in dlg.findChildren(QtWidgets.QLabel) if w.pixmap() is not None and not w.pixmap().isNull()]
+        seen["pix"] = len(labels)
+        line = dlg.findChildren(QtWidgets.QLineEdit)[0]
+        line.setText("TAJNO")
+        dlg.accept()
+    QtCore.QTimer.singleShot(200, close_it)
+    act.edit_global("watermark")
+    assert seen["pix"] == 1
+    assert act.edits[-1]["kind"] == "watermark" and act.edits[-1]["text"] == "TAJNO"

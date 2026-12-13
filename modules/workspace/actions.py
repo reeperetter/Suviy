@@ -1240,6 +1240,18 @@ class EditTextAction(Action):
         if 0 <= self.sel_edit < len(self.edits) and is_text(self.edits[self.sel_edit]):
             e = self.edits[self.sel_edit]
             self._show_inline(e["bbox"], e.get("rotate", 0))
+        elif 0 <= self.sel_edit < len(self.edits) and kind_of(self.edits[self.sel_edit]) == "note":
+            self._edit_note_text(self.sel_edit)
+
+    def _edit_note_text(self, idx):
+        """Змінює текст уже створеної нотатки (подвійний клік по ній)."""
+        old = self.edits[idx].get("text", "")
+        text, ok = QtWidgets.QInputDialog.getMultiLineText(self.btn_note_dummy(), "Нотатка", "Текст нотатки:", old)
+        if not ok or not text.strip() or text.strip() == old:
+            return
+        before = self.session.snapshot()
+        self.session.update(idx, text=text.strip())
+        self._commit_or_rollback(before, idx)
 
     def _toggle_place(self, on):
         if self.preview is not None:
@@ -1764,6 +1776,32 @@ class EditTextAction(Action):
             form.addRow("Розмір:", size)
             form.addRow("Колір:", cbtn)
             form.addRow(skip)
+        def collect():
+            if kind == "watermark":
+                if not text.text().strip():
+                    return None
+                return {"text": text.text().strip(), "size": float(size.value()),
+                        "opacity": opacity.value() / 100.0, "angle": float(angle.value()),
+                        "color": color[0], "family": "sans", "bold": True}
+            return {"pos": pos.currentData(), "fmt": fmt.currentText() or "{n}", "start": start.value(),
+                    "size": float(size.value()), "color": color[0], "skip_first": skip.isChecked()}
+
+        # живий попередній перегляд поточної сторінки з урахуванням налаштувань
+        pv = QtWidgets.QLabel()
+        pv.setAlignment(QtCore.Qt.AlignCenter)
+        pv.setMinimumSize(260, 340)
+        pv.setFrameShape(QtWidgets.QFrame.StyledPanel)
+        timer = QtCore.QTimer(dlg)
+        timer.setSingleShot(True)
+        timer.setInterval(150)
+        timer.timeout.connect(lambda: self._global_preview(pv, kind, collect()))
+        for w in dlg.findChildren(QtWidgets.QWidget):
+            for sig in ("textChanged", "valueChanged", "currentIndexChanged", "toggled"):
+                if hasattr(w, sig):
+                    getattr(w, sig).connect(lambda *_: timer.start())
+        cbtn.clicked.connect(lambda: timer.start())
+        form.addRow(pv)
+        self._global_preview(pv, kind, collect())
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
@@ -1776,13 +1814,25 @@ class EditTextAction(Action):
             return "remove"
         if res != QtWidgets.QDialog.Accepted:
             return None
-        if kind == "watermark":
-            if not text.text().strip():
-                return None
-            return {"text": text.text().strip(), "size": float(size.value()), "opacity": opacity.value() / 100.0,
-                    "angle": float(angle.value()), "color": color[0], "family": "sans", "bold": True}
-        return {"pos": pos.currentData(), "fmt": fmt.currentText() or "{n}", "start": start.value(),
-                "size": float(size.value()), "color": color[0], "skip_first": skip.isChecked()}
+        return collect()
+
+    def _global_preview(self, label, kind, params):
+        """Малює поточну сторінку з водяним знаком/нумерацією за налаштуваннями діалогу."""
+        if params is None or not self.src:
+            return
+        try:
+            doc = pymupdf.open(self.src)
+            others = [e for e in self.edits if e.get("kind") != kind]
+            ops.apply_text_edits(doc, others + [dict(params, kind=kind, page=-1, bbox=(0.0, 0.0, 0.0, 0.0),
+                                                     src=None)])
+            pno = min(max(getattr(self.preview, "page", 0), 0), len(doc) - 1)
+            pix = doc[pno].get_pixmap(dpi=60)
+            img = QtGui.QImage(pix.samples, pix.width, pix.height, pix.stride, QtGui.QImage.Format_RGB888).copy()
+            label.setPixmap(QtGui.QPixmap.fromImage(img).scaled(
+                label.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
+            doc.close()
+        except Exception as ex:
+            label.setText(f"Попередній перегляд недоступний: {ex}")
 
     def _after_edits_changed(self):
         if not hasattr(self, "btn_undo"):

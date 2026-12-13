@@ -325,6 +325,7 @@ class _PageLabel(QtWidgets.QLabel):
         ed = _InlineEdit(self)
         ed.setDocument(document)
         ed.document().setDocumentMargin(1)
+        ed.textChanged.connect(self._place_inline)
         ed.setFont(font)
         ed.setFrameShape(QtWidgets.QFrame.NoFrame)
         ed.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
@@ -341,7 +342,9 @@ class _PageLabel(QtWidgets.QLabel):
         ed = getattr(self, "_inline", None)
         if ed is not None:
             ed.hide()
-            ed.setDocument(QtGui.QTextDocument(ed))      # відчіпляємося від спільного документа
+            own = QtGui.QTextDocument(ed)                # відчіпляємося від спільного документа
+            own.setDocumentLayout(QtWidgets.QPlainTextDocumentLayout(own))
+            ed.setDocument(own)
             ed.deleteLater()
         self._inline = None
 
@@ -371,7 +374,11 @@ class _PageLabel(QtWidgets.QLabel):
         ed.setStyleSheet(f"QPlainTextEdit {{ background: {bg.name()}; color: {c.name()}; "
                          f"border: 1px solid #B0652A; selection-background-color: #B0652A; }}")
         h = max(r.height(), ed.fontMetrics().lineSpacing() + 4)
-        ed.setGeometry(int(r.left()) - 1, int(r.top()) - 1, max(int(r.width()) + 2, 60), int(h) + 2)
+        fm = ed.fontMetrics()
+        longest = max((fm.horizontalAdvance(t) for t in ed.toPlainText().split("\n")), default=0)
+        w = max(int(r.width()) + 2, longest + 30, 60)       # шрифт Qt може бути ширшим за шрифт PDF
+        w = min(w, max(self.width() - int(r.left()) - 2, 60))
+        ed.setGeometry(int(r.left()) - 1, int(r.top()) - 1, w, int(h) + 2)
         doc_h = ed.document().size().height()
         if doc_h > ed.height():
             ed.setFixedHeight(int(doc_h) + 6)

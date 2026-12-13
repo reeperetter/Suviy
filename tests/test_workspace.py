@@ -1297,3 +1297,32 @@ def test_global_dialog_has_live_preview(qapp, tmp_path):
     act.edit_global("watermark")
     assert seen["pix"] == 1
     assert act.edits[-1]["kind"] == "watermark" and act.edits[-1]["text"] == "TAJNO"
+
+
+def test_original_annotations_become_objects(qapp, tmp_path):
+    import pymupdf
+    src = make_pdf(tmp_path / "an.pdf", 1, "Hello old world")
+    d = pymupdf.open(src)
+    pg = d[0]
+    hl = pg.add_highlight_annot(pg.search_for("Hello")[0])
+    hl.set_colors(stroke=(0, 1, 0))
+    hl.update()
+    note = pg.add_text_annot((300, 300), "Стара нотатка")
+    note.update()
+    d.saveIncr()
+    d.close()
+    page = _page_with_convert(qapp, tmp_path, [src])
+    page.action_buttons["edit"].click()
+    act = page.current
+    kinds = [e["kind"] for e in act.edits]
+    assert kinds == ["annotimport", "markup", "note"]
+    assert not act.session.can_undo
+    assert len(list(act.work[0].annots())) == 2          # відтворено з правок, без дублів
+    idx = act.obj_map.index(1)
+    page.preview.object_selected.emit(idx)
+    act.btn_delete.click()
+    assert [e["kind"] for e in act.edits] == ["annotimport", "note"]
+    assert [a.type[1] for a in act.work[0].annots()] == ["Text"]
+    act.session.undo()
+    act._rebuild()
+    assert len(list(act.work[0].annots())) == 2

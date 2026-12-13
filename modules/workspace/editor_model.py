@@ -25,7 +25,7 @@ def is_text(edit):
     return kind_of(edit) == "text"
 
 
-GLOBAL_KINDS = ("watermark", "pagenum")     # діють на багато сторінок, окремим об'єктом не вибираються
+GLOBAL_KINDS = ("watermark", "pagenum", "annotimport")     # діють на багато сторінок, окремим об'єктом не вибираються
 
 
 def is_global(edit):

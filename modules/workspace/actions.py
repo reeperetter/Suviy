@@ -921,10 +921,34 @@ class EditTextAction(Action):
                 self.work = pymupdf.open(path)
             except Exception as e:
                 self.status.setText(f"Не вдалося відкрити файл: {e}")
+        self._import_annots()
         self.preview.use_document(self.work) if self.work is not None else self.preview.use_document(None)
         if old is not None:
             old.close()
         self._after_edits_changed()
+
+    def _import_annots(self):
+        """Виділення, підкреслення й нотатки з оригіналу стають звичайними об'єктами: їх можна вибрати,
+        перемістити, перефарбувати чи видалити. Саму цю дію в історію не пишемо."""
+        if self.work is None:
+            return
+        try:
+            found = ops.read_annots(self.work)
+        except Exception:
+            return
+        if not found:
+            return
+        marker = {"kind": "annotimport", "page": -1, "bbox": (0.0, 0.0, 0.0, 0.0), "src": None}
+        self.session.add_many([marker] + found)
+        self.session.reset_history()
+        try:
+            doc = pymupdf.open(self.src)
+            ops.apply_text_edits(doc, self.session.edits)
+        except Exception:
+            self.session.edits = []
+            return
+        self.work.close()
+        self.work = doc
 
     # --- інтерфейс -----------------------------------------------------------
     def build_options(self, parent):
@@ -1843,7 +1867,8 @@ class EditTextAction(Action):
         self.btn_reset.setEnabled(n > 0)
         self.btn_revert.setEnabled(self.sel_edit >= 0)
         self.btn_delete.setEnabled(self.sel_edit >= 0 or (0 <= self.sel < len(self.regions)))
-        self.status.setText(f"Правок: {n}" if n else "Правок поки немає.")
+        shown = n - sum(1 for e in self.edits if e.get("kind") == "annotimport")
+        self.status.setText(f"Правок: {shown}" if shown else "Правок поки немає.")
 
     # --- області тексту ------------------------------------------------------
     def _page_no(self):
@@ -2228,7 +2253,7 @@ class EditTextAction(Action):
 
     # --- виконання -----------------------------------------------------------
     def options(self):
-        if not self.edits:
+        if not [e for e in self.edits if e.get("kind") != "annotimport"]:
             raise ValueError("Спочатку внесіть хоча б одну правку: клацніть на текст у перегляді, "
                              "змініть його і натисніть «Застосувати», додайте текст або намалюйте фігуру.")
         return {"edits": [dict(e) for e in self.edits]}

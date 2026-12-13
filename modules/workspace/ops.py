@@ -624,6 +624,40 @@ def apply_markup(page, e):
         page.draw_line((rect.x0, y), (rect.x1, y), color=color, width=1.2, overlay=True)
 
 
+IMPORT_TYPES = {"Highlight": "highlight", "Underline": "underline", "StrikeOut": "strike"}
+
+
+def read_annots(doc):
+    """Виділення, підкреслення, закреслення й нотатки з оригінального PDF у вигляді правок редактора."""
+    out = []
+    for pno, page in enumerate(doc):
+        for annot in page.annots() or []:
+            name = annot.type[1]
+            rect = pymupdf.Rect(annot.rect)
+            if rect.is_empty or rect.is_infinite:
+                continue
+            color = annot.colors.get("stroke") or (1.0, 0.9, 0.0)
+            if name in IMPORT_TYPES:
+                dy = rect.height * 0.2
+                bbox = (rect.x0 + 0.5, rect.y0 + dy, rect.x1 - 0.5, rect.y1 - dy)
+                out.append({"kind": "markup", "page": pno, "src": None, "bbox": bbox,
+                            "style": IMPORT_TYPES[name], "color": tuple(color)})
+            elif name == "Text":
+                text = (annot.info.get("content") or "").strip()
+                if text:
+                    out.append({"kind": "note", "page": pno, "src": None, "bbox": tuple(rect),
+                                "color": tuple(color), "text": text})
+    return out
+
+
+def remove_imported_annots(doc):
+    for page in doc:
+        for annot in list(page.annots() or []):
+            name = annot.type[1]
+            if name in IMPORT_TYPES or (name == "Text" and (annot.info.get("content") or "").strip()):
+                page.delete_annot(annot)
+
+
 def apply_note(page, e):
     """Нотатка-«стікер» з текстом e['text'] у лівому верхньому куті рамки."""
     x0, y0 = e["bbox"][0], e["bbox"][1]
@@ -705,6 +739,9 @@ def apply_pagenum(doc, e):
 def apply_text_edits(doc, edits):
     for e in edits:
         kind = e.get("kind", "text")
+        if kind == "annotimport":
+            remove_imported_annots(doc)
+            continue
         if kind == "watermark":
             apply_watermark(doc, e)
             continue

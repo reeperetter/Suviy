@@ -1357,3 +1357,20 @@ def test_note_tool_places_note_on_click(qapp, tmp_path, monkeypatch):
     # просте клацання без перетягування дає дві однакові точки
     page.preview.shape_finished.emit("note", [(0.4, 0.4), (0.4, 0.4)])
     assert act.edits[-1]["kind"] == "note" and act.edits[-1]["text"] == "Клік"
+
+
+def test_inline_editor_on_rotated_page_is_floating(qapp, tmp_path):
+    import pymupdf
+    src = _text_pdf(tmp_path / "rot.pdf")
+    d = pymupdf.open(src)
+    d[0].set_rotation(90)
+    d.saveIncr()
+    d.close()
+    page = _page_with_convert(qapp, tmp_path, [src])
+    page.action_buttons["edit"].click()
+    _pick(page, "Hello")
+    view = page.preview.view
+    assert page.preview.inline_editor_active()
+    assert view._inline_floating
+    assert view._inline.toPlainText() == "Hello old world"
+    assert view._inline.width() >= 180

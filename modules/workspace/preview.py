@@ -319,7 +319,7 @@ class _PageLabel(QtWidgets.QLabel):
             (b == QtCore.Qt.LeftButton and not self.crop_enabled)
 
     # --- редагування тексту прямо на сторінці -------------------------------------
-    def show_inline(self, frac, font, color, document):
+    def show_inline(self, frac, font, color, document, floating=False):
         """frac - QRectF у частках сторінки; font - QFont (піксельний розмір уже під масштаб)."""
         self.hide_inline()
         ed = _InlineEdit(self)
@@ -333,6 +333,7 @@ class _PageLabel(QtWidgets.QLabel):
         ed.committed.connect(self.inline_committed.emit)
         ed.cancelled.connect(self.inline_cancelled.emit)
         self._inline, self._inline_frac, self._inline_color = ed, QtCore.QRectF(frac), QtGui.QColor(color)
+        self._inline_floating = floating
         self._place_inline()
         ed.show()
         ed.setFocus()
@@ -363,6 +364,8 @@ class _PageLabel(QtWidgets.QLabel):
         if ed is None:
             return
         r = self._to_px(self._inline_frac)
+        if getattr(self, "_inline_floating", False):
+            return self._place_floating(ed, r)
         pm = self.pixmap()
         bg = QtGui.QColor("white")
         if pm is not None and not pm.isNull():
@@ -382,6 +385,19 @@ class _PageLabel(QtWidgets.QLabel):
         doc_h = ed.document().size().height()
         if doc_h > ed.height():
             ed.setFixedHeight(int(doc_h) + 6)
+
+    def _place_floating(self, ed, r):
+        """Повернутий текст чи сторінка: горизонтальне поле по центру фрагмента, з непрозорим тлом."""
+        c = self._inline_color
+        ed.setStyleSheet(f"QPlainTextEdit {{ background: white; color: {c.name() if c.lightness() < 200 else '#000'}; "
+                         f"border: 2px solid #B0652A; selection-background-color: #B0652A; }}")
+        fm = ed.fontMetrics()
+        longest = max((fm.horizontalAdvance(t) for t in ed.toPlainText().split("\n")), default=0)
+        w = min(max(longest + 36, 180), max(self.width() - 8, 60))
+        h = int(max(ed.document().size().height(), fm.lineSpacing())) + 10
+        x = int(min(max(r.center().x() - w / 2, 4), max(self.width() - w - 4, 4)))
+        y = int(min(max(r.center().y() - h / 2, 4), max(self.height() - h - 4, 4)))
+        ed.setGeometry(x, y, int(w), h)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -787,7 +803,7 @@ class PagePreview(QtWidgets.QWidget):
         self.view.set_objects([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
                                for (x0, y0, x1, y1) in rects], selected, outlines)
 
-    def show_inline_editor(self, rect, size_pt, font, color, document):
+    def show_inline_editor(self, rect, size_pt, font, color, document, floating=False):
         """Редактор тексту поверх сторінки. rect - у координатах поточної (повернутої) сторінки;
         size_pt - кегль у пунктах (для масштабу), font - QFont, color - колір тексту."""
         r = self._doc[self.page].rect
@@ -797,7 +813,7 @@ class PagePreview(QtWidgets.QWidget):
         f.setPixelSize(max(6, round(size_pt * self.view.px_per_pt)))
         self._inline_pt, self._inline_font, self._inline_color = size_pt, font, color
         self.view.show_inline(QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h),
-                              f, color, document)
+                              f, color, document, floating)
 
     def hide_inline_editor(self):
         self.view.hide_inline()

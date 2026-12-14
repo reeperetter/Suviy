@@ -1238,15 +1238,15 @@ class EditTextAction(Action):
         return f
 
     def _show_inline(self, bbox, rotate):
-        """Поле редагування поверх тексту на сторінці (лише для горизонтального тексту на неповернутій сторінці)."""
+        """Поле редагування поверх тексту на сторінці (повернутий текст чи сторінка - плаваюче поле по центру)."""
         if self.preview is None or self.work is None or not len(self.work):
             return
         page = self.work[min(self._page_no(), len(self.work) - 1)]
-        if page.rotation % 360 or rotate % 360:
-            return self._hide_inline()
+        # горизонтальний текст на неповернутій сторінці редагується просто на місці, решта - у плаваючому полі
+        floating = bool(page.rotation % 360 or rotate % 360)
         rect = tuple(pymupdf.Rect(bbox) * page.rotation_matrix)
         self.preview.show_inline_editor(rect, float(self.size_spin.value()), self._inline_font(),
-                                        QtGui.QColor.fromRgbF(*self.color), self.text_edit.document())
+                                        QtGui.QColor.fromRgbF(*self.color), self.text_edit.document(), floating)
 
     def _hide_inline(self):
         if self.preview is not None:

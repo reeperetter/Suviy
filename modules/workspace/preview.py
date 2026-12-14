@@ -540,7 +540,9 @@ class _PageLabel(QtWidgets.QLabel):
             pts, self._drawing = self._drawing, None
             self.update()
             span = max((abs(x - pts[0][0]) + abs(y - pts[0][1]) for x, y in pts), default=0)
-            if self.draw_tool == "erase" and pts:           # одиночний клік гумкою стирає пляму розміром із пензель
+            if self.draw_tool == "note" and pts:            # нотатка ставиться простим клацанням
+                self.shape_drawn.emit("note", [pts[0], pts[0]])
+            elif self.draw_tool == "erase" and pts:           # одиночний клік гумкою стирає пляму розміром із пензель
                 self.shape_drawn.emit(self.draw_tool, pts if len(pts) >= 2 else [pts[0], pts[0]])
             elif len(pts) >= 2 and span > 0.003:
                 self.shape_drawn.emit(self.draw_tool, pts)

@@ -1074,7 +1074,7 @@ def test_editor_markup_note_watermark_pagenum(qapp, tmp_path, monkeypatch):
     page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "m.pdf", 3, "Hello old world")])
     page.action_buttons["edit"].click()
     act = page.current
-    act.tool_buttons["highlight"].click()
+    act.tool = "highlight"          # у панелі інструмента вже немає, але анотації з оригіналу лишаються
     page.preview.shape_finished.emit("highlight", [(0.0, 0.0), (1.0, 0.5)])
     assert act.edits[0]["kind"] == "markup" and act.edits[0]["style"] == "highlight"
     assert [a.type[1] for a in act.work[0].annots()] == ["Highlight"]
@@ -1326,3 +1326,29 @@ def test_original_annotations_become_objects(qapp, tmp_path):
     act.session.undo()
     act._rebuild()
     assert len(list(act.work[0].annots())) == 2
+
+
+def test_wheel_does_not_change_combo(qapp):
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    import theme
+    theme.install_wheel_guard(qapp)
+    cb = QtWidgets.QComboBox()
+    cb.addItems(["a", "b", "c"])
+    cb.show()
+    ev = QtGui.QWheelEvent(QtCore.QPointF(5, 5), QtCore.QPointF(5, 5), QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+                           QtCore.Qt.NoButton, QtCore.Qt.NoModifier, QtCore.Qt.NoScrollPhase, False)
+    QtWidgets.QApplication.sendEvent(cb, ev)
+    assert cb.currentIndex() == 0
+
+
+def test_note_tool_places_note_on_click(qapp, tmp_path, monkeypatch):
+    from PyQt5 import QtWidgets
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "n.pdf", 1, "Hello old world")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    assert "highlight" not in act.tool_buttons
+    act.tool_buttons["note"].click()
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getMultiLineText", lambda *a, **k: ("Клік", True))
+    # просте клацання без перетягування дає дві однакові точки
+    page.preview.shape_finished.emit("note", [(0.4, 0.4), (0.4, 0.4)])
+    assert act.edits[-1]["kind"] == "note" and act.edits[-1]["text"] == "Клік"

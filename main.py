@@ -31,7 +31,7 @@ from hub_window import MainHubWindow
 from modules.common import desktop_integration
 from modules.common.settings import app_settings
 from ui_icons import create_vector_icon
-from theme import apply_theme, COLORS
+from theme import apply_theme, install_wheel_guard, COLORS
 
 # Шлях до файлу береться відносно __file__ цього модуля (а не поточної
 # робочої теки) - такий самий підхід, що й у pdf_pipeline.py для
@@ -92,6 +92,7 @@ def main():
         # Wayland зіставляє вікно з ярликом (.desktop) за цим іменем -> правильна іконка.
         app.setDesktopFileName(desktop_integration.APP_ID)
     apply_theme(app)
+    install_wheel_guard(app)
 
     app_icon = load_app_icon()
     app.setWindowIcon(app_icon)

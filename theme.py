@@ -43,6 +43,7 @@ Suviy. Мета - щоб усі вікна (хаб, OCR/Переклад, Обр
 глобальний стиль звідси.
 """
 
+from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtGui import QColor
 
 # ---------------------------------------------------------------------
@@ -675,3 +676,23 @@ def apply_theme(app, mode=None):
         except Exception:
             mode = "light"
     set_theme(app, mode, save=False)
+
+
+class _WheelGuard(QtCore.QObject):
+    """Колесо миші не перемикає значення випадаючих списків, коли курсор просто над ними
+    (список прокручується лише у відкритому вигляді)."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Wheel and isinstance(obj, QtWidgets.QComboBox):
+            parent = obj.parentWidget()
+            if parent is not None:      # прокрутка йде до батьківської області, а не змінює вибір
+                QtCore.QCoreApplication.sendEvent(parent, event)
+            return True
+        return False
+
+
+def install_wheel_guard(app):
+    guard = _WheelGuard(app)
+    app.installEventFilter(guard)
+    app._wheel_guard = guard
+    return guard

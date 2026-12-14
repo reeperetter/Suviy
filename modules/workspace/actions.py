@@ -999,9 +999,8 @@ class EditTextAction(Action):
         self.font_combo.activated.connect(self._font_activated)
         self.font_combo.currentIndexChanged.connect(self._refresh_inline)
         self.color = (0.0, 0.0, 0.0)
-        self.color_btn = QtWidgets.QPushButton("")
+        self.color_btn = QtWidgets.QPushButton("Колір")
         self.color_btn.setObjectName("BtnSecondary")
-        self.color_btn.setFixedWidth(40)
         self.color_btn.setToolTip("Колір тексту")
         self.color_btn.clicked.connect(self._pick_color)
         self._paint_color()
@@ -1223,7 +1222,7 @@ class EditTextAction(Action):
 
     def _paint_color(self):
         r, g, b = (round(v * 255) for v in self.color)
-        self.color_btn.setStyleSheet(f"background-color: rgb({r},{g},{b}); border: 1px solid #888;")
+        self.color_btn.setToolTip(f"Колір тексту (#{r:02X}{g:02X}{b:02X})")
         self._refresh_inline()
 
     # --- редагування прямо на сторінці ------------------------------------------
@@ -1286,7 +1285,7 @@ class EditTextAction(Action):
     # --- малювання -------------------------------------------------------------
     TOOLS = (("select", "Вибір"), ("pen", "Олівець"), ("line", "Лінія"), ("arrow", "Стрілка"),
              ("rect", "Прямокутник"), ("ellipse", "Еліпс"), ("marker", "Маркер"), ("erase", "Гумка"),
-             ("highlight", "Виділення"), ("note", "Нотатка"))
+             ("note", "Нотатка"))
     DEFAULT_STYLE = {"marker": ((1.0, 0.86, 0.0), 14.0), "erase": ((0.88, 0.0, 0.0), 14.0),
                      "highlight": ((1.0, 0.9, 0.0), 1.0), "underline": ((0.88, 0.0, 0.0), 1.0),
                      "strike": ((0.88, 0.0, 0.0), 1.0), "note": ((1.0, 0.85, 0.2), 1.0)}
@@ -1311,7 +1310,7 @@ class EditTextAction(Action):
                                    "картинки й лінії під слідом зникнуть. Місце зафарбується кольором фону "
                                    "довкола (або вашим, якщо ввімкнено «Заливка»).",
                           "highlight": "Обведіть текст - він буде виділений кольором (справжня анотація PDF)",
-                          "note": "Потягніть мишею там, де має бути нотатка, і введіть її текст"
+                          "note": "Клацніть там, де має бути нотатка, і введіть її текст"
                           }.get(key, "Малювання: потягніть мишею по сторінці"))
             self.tool_group.addButton(b)
             self.tool_buttons[key] = b
@@ -1320,9 +1319,8 @@ class EditTextAction(Action):
         self.tool_buttons["select"].setChecked(True)
         lay.addLayout(grid)
         prow = QtWidgets.QHBoxLayout()
-        self.stroke_btn = QtWidgets.QPushButton("")
+        self.stroke_btn = QtWidgets.QPushButton("Лінія")
         self.stroke_btn.setObjectName("BtnSecondary")
-        self.stroke_btn.setFixedWidth(40)
         self.stroke_btn.setToolTip("Колір лінії")
         self.stroke_btn.clicked.connect(lambda: self._pick_shape_color("stroke"))
         self.width_spin = QtWidgets.QDoubleSpinBox()
@@ -1334,9 +1332,8 @@ class EditTextAction(Action):
         self.width_spin.valueChanged.connect(self._style_changed)
         self.fill_check = QtWidgets.QCheckBox("Заливка")
         self.fill_check.toggled.connect(self._style_changed)
-        self.fill_btn = QtWidgets.QPushButton("")
+        self.fill_btn = QtWidgets.QPushButton("Заливка")
         self.fill_btn.setObjectName("BtnSecondary")
-        self.fill_btn.setFixedWidth(40)
         self.fill_btn.setToolTip("Колір заливки (прямокутник, еліпс)")
         self.fill_btn.clicked.connect(lambda: self._pick_shape_color("fill"))
         for w in (QtWidgets.QLabel("Лінія:"), self.stroke_btn, self.width_spin, self.fill_check, self.fill_btn):
@@ -1348,7 +1345,7 @@ class EditTextAction(Action):
     @staticmethod
     def _paint_swatch(btn, rgb):
         r, g, b = (round(v * 255) for v in rgb)
-        btn.setStyleSheet(f"background-color: rgb({r},{g},{b}); border: 1px solid #888;")
+        btn.setToolTip(f"{btn.toolTip().split(' (#')[0]} (#{r:02X}{g:02X}{b:02X})")
 
     def _opacity(self, tool=None):
         return 0.35 if (tool or self.tool) == "marker" else 1.0
@@ -1747,8 +1744,7 @@ class EditTextAction(Action):
         form = QtWidgets.QFormLayout(dlg)
         cur = cur or {}
         color = [tuple(cur.get("color", (0.6, 0.6, 0.6) if kind == "watermark" else (0.0, 0.0, 0.0)))]
-        cbtn = QtWidgets.QPushButton("")
-        cbtn.setFixedWidth(40)
+        cbtn = QtWidgets.QPushButton("Вибрати…")
         self._paint_swatch(cbtn, color[0])
 
         def pick():

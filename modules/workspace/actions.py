@@ -1612,6 +1612,9 @@ class EditTextAction(Action):
 
     def copy_selected(self):
         items = self._selected_clip()
+        if not items and self.preview is not None and self.preview._copy_selection():
+            self.status.setText("Текст скопійовано.")      # виділений мишею текст сторінки
+            return True
         if not items:
             self.status.setText("Спершу виберіть об'єкт або текст.")
             return False

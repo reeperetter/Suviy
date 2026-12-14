@@ -313,6 +313,15 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtG
         p.drawLine(23, 13, 16, 20)
         p.drawLine(6, 25, 26, 25)
 
+    elif icon_type == "view_scroll":                     # кілька сторінок одна під одною
+        p.setBrush(main_color)
+        for y in (3, 12, 21):
+            p.drawRoundedRect(QtCore.QRectF(8, y, 16, 7), 1.2, 1.2)
+
+    elif icon_type == "view_single":                     # одна сторінка
+        p.setBrush(main_color)
+        p.drawRoundedRect(QtCore.QRectF(8, 3, 16, 26), 1.5, 1.5)
+
     elif icon_type == "moon":
         path = QtGui.QPainterPath()
         path.moveTo(22, 20)

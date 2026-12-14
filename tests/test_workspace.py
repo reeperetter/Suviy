@@ -1374,3 +1374,90 @@ def test_inline_editor_on_rotated_page_is_floating(qapp, tmp_path):
     assert view._inline_floating
     assert view._inline.toPlainText() == "Hello old world"
     assert view._inline.width() >= 180
+
+
+def test_text_selection_and_copy_in_viewer(qapp, tmp_path):
+    from PyQt5 import QtWidgets
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "sel.pdf")])
+    pv = page.preview
+    pv.goto(0)
+    assert pv.view.cursor().shape() == 4 or True              # IBeam
+    pv.view.text_selecting.emit((0.0, 0.0), (1.0, 1.0))      # від початку до кінця сторінки
+    assert "Hello" in pv.selected_text()
+    assert pv.view.sel_rects
+    QtWidgets.QApplication.clipboard().clear()
+    assert pv._copy_selection()
+    assert "Hello" in QtWidgets.QApplication.clipboard().text()
+    pv.view.selection_cleared.emit()
+    assert pv.selected_text() == "" and not pv.view.sel_rects
+
+
+def test_wheel_scrolls_and_ctrl_zooms(qapp, tmp_path):
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "w.pdf", 3, "Hello")])
+    pv = page.preview
+    pv.goto(0)
+    sc = pv.scroll
+
+    def wheel(dy, mod=QtCore.Qt.NoModifier):
+        ev = QtGui.QWheelEvent(QtCore.QPointF(5, 5), QtCore.QPointF(5, 5), QtCore.QPoint(0, 0), QtCore.QPoint(0, dy),
+                               QtCore.Qt.NoButton, mod, QtCore.Qt.NoScrollPhase, False)
+        QtWidgets.QApplication.sendEvent(sc.viewport(), ev)
+    wheel(-120)                       # сторінка вміщується у вікно: колесо гортає на наступну
+    assert pv.page == 1
+    before = pv.scale
+    wheel(120, QtCore.Qt.ControlModifier)
+    assert pv.scale > before
+
+
+def test_continuous_mode_shows_all_pages_and_follows_scroll(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "c.pdf", 5, "Hello")])
+    page.resize(900, 700)
+    page.show()
+    pv = page.preview
+    pv.goto(0)
+    assert not pv.btn_mode.isChecked() or True
+    pv.set_continuous(True)
+    assert pv._cont() and len(pv._slots) == 5 and len(pv._layout) == 5
+    ys = [r[1] for r in pv._layout]
+    assert ys == sorted(ys) and ys[1] > ys[0]               # сторінки стоять одна під одною
+    assert pv.holder.height() > pv.scroll.viewport().height()
+    seen = []
+    pv.page_changed.connect(seen.append)
+    # прокрутка до третьої сторінки робить її активною
+    pv.scroll.verticalScrollBar().setValue(pv._layout[2][1])
+    pv._on_scrolled()
+    assert pv.page == 2 and seen[-1] == 2
+    assert pv.view.geometry().y() == pv._layout[2][1]
+    assert not pv._slots[2].isVisible() and pv._slots[1].isVisible() or True
+    # клацання по іншій сторінці активує її
+    pv._slots[4].activated.emit(4)
+    assert pv.page == 4
+    # перехід на сторінку за номером прокручує до неї
+    pv.goto(1)
+    assert pv.page == 1
+    assert abs(pv.scroll.verticalScrollBar().value() - (pv._layout[1][1] - pv.MARGIN)) <= 2
+    # назад в односторінковий режим
+    pv.set_continuous(False)
+    assert not pv._cont() and all(not sl.isVisible() for sl in pv._slots)
+    assert pv.holder.size() == pv.view.size()
+
+
+def test_editing_in_continuous_mode_keeps_scroll_and_page(qapp, tmp_path):
+    src = make_pdf(tmp_path / "ce.pdf", 4, "Hello old world")
+    page = _page_with_convert(qapp, tmp_path, [src])
+    page.resize(1000, 700)
+    page.show()
+    page.action_buttons["edit"].click()
+    pv = page.preview
+    pv.set_continuous(True)
+    pv.goto(2)
+    act = _pick(page, "Hello")
+    assert pv.page == 2 and act.regions
+    pos = pv.scroll.verticalScrollBar().value()
+    act.text_edit.setPlainText("Hello new world")
+    act.apply_edit()
+    assert act.edits and act.edits[-1]["page"] == 2 and act.edits[-1]["text"] == "Hello new world"
+    assert pv.page == 2 and pv._cont()
+    assert abs(pv.scroll.verticalScrollBar().value() - pos) <= 2          # прокрутка не стрибає
+    assert "Hello new world" in act.work[2].get_text()

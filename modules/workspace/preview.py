@@ -61,6 +61,10 @@ class _PageLabel(QtWidgets.QLabel):
     object_changed = QtCore.pyqtSignal(int, object)   # індекс, нова рамка (частки сторінки: l, t, r, b)
     place_clicked = QtCore.pyqtSignal(float, float)   # клік у режимі розміщення (частки сторінки)
     shape_drawn = QtCore.pyqtSignal(str, object)      # інструмент, список точок (частки сторінки)
+    text_selecting = QtCore.pyqtSignal(object, object)  # початок і поточна точка виділення (частки сторінки)
+    selection_cleared = QtCore.pyqtSignal()
+    context_requested = QtCore.pyqtSignal(object)       # глобальна позиція для контекстного меню
+    copy_requested = QtCore.pyqtSignal()
     HANDLE = 8
 
     def __init__(self, parent=None):
@@ -87,12 +91,14 @@ class _PageLabel(QtWidgets.QLabel):
         self.found = []                  # QRectF у частках: знайдені фрагменти тексту (пошук)
         self.found_cur = -1
         self.outlines = []               # чи малювати пунктирну рамку об'єкта
+        self.sel_rects = []              # QRectF у частках: виділений текст
+        self._sel_start = None           # точка початку виділення (частки сторінки)
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.ClickFocus)
 
     def set_crop_enabled(self, on):
         self.crop_enabled = on
-        self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.OpenHandCursor)
+        self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.IBeamCursor)
         self.update()
 
     def set_pick(self, on):
@@ -119,10 +125,21 @@ class _PageLabel(QtWidgets.QLabel):
             p.setBrush(QtGui.QColor(255, 140, 0, 120) if cur else QtGui.QColor(255, 225, 0, 110))
             p.drawRect(r)
 
+    def set_selection(self, rects):
+        self.sel_rects = list(rects)
+        self.update()
+
+    def _paint_selection(self):
+        p = QtGui.QPainter(self)
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(60, 130, 230, 100))
+        for f in self.sel_rects:
+            p.drawRect(self._to_px(f).adjusted(-1, -1, 1, 1))
+
     def set_draw_tool(self, tool):
         self.draw_tool = tool
         self._drawing = None
-        self.setCursor(QtCore.Qt.CrossCursor if tool else QtCore.Qt.OpenHandCursor)
+        self.setCursor(QtCore.Qt.CrossCursor if tool else QtCore.Qt.IBeamCursor)
         self.update()
 
     def _paint_drawing(self):
@@ -271,6 +288,8 @@ class _PageLabel(QtWidgets.QLabel):
         super().paintEvent(event)
         if self.found:
             self._paint_found()
+        if self.sel_rects:
+            self._paint_selection()
         if self.pick_enabled and self.regions:
             self._paint_regions()
         if self.pick_enabled and self.objects:
@@ -313,10 +332,8 @@ class _PageLabel(QtWidgets.QLabel):
         return "move" if fr.contains(pos) else None
 
     def _wants_pan(self, e):
-        """Пересувати: середня/права кнопка завжди, ліва - коли не малюємо рамку."""
-        b = e.button()
-        return b in (QtCore.Qt.MiddleButton, QtCore.Qt.RightButton) or \
-            (b == QtCore.Qt.LeftButton and not self.crop_enabled)
+        """Пересувати сторінку - лише середньою кнопкою миші; ліва виділяє текст."""
+        return e.button() == QtCore.Qt.MiddleButton
 
     # --- редагування тексту прямо на сторінці -------------------------------------
     def show_inline(self, frac, font, color, document, floating=False):
@@ -415,11 +432,17 @@ class _PageLabel(QtWidgets.QLabel):
             super().mouseDoubleClickEvent(e)
 
     def contextMenuEvent(self, e):
-        e.accept()  # права кнопка призначена для пересування, меню не потрібне
+        e.accept()
+        self.context_requested.emit(e.globalPos())
+
+    def keyPressEvent(self, e):
+        if e.matches(QtGui.QKeySequence.Copy) and self.sel_rects:
+            return self.copy_requested.emit()
+        super().keyPressEvent(e)
 
     def set_place(self, on):
         self.place_enabled = on
-        self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.OpenHandCursor)
+        self.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.IBeamCursor)
 
     def mousePressEvent(self, e):
         if self.draw_tool and e.button() == QtCore.Qt.LeftButton and not self._pix_rect().isEmpty():
@@ -448,6 +471,12 @@ class _PageLabel(QtWidgets.QLabel):
             self._pan_last = e.globalPos()
             self._press_pos, self._moved = e.pos(), 0
             self.setCursor(QtCore.Qt.ClosedHandCursor)
+            return
+        if not self.crop_enabled and e.button() == QtCore.Qt.LeftButton and not self._pix_rect().isEmpty():
+            self.setFocus()
+            pt = self._to_frac(QtCore.QPointF(e.pos()))
+            self._sel_start = (pt.x(), pt.y())
+            self._press_pos, self._moved = e.pos(), 0
             return
         if not self.crop_enabled or e.button() != QtCore.Qt.LeftButton or self._pix_rect().isEmpty():
             return super().mousePressEvent(e)
@@ -500,6 +529,12 @@ class _PageLabel(QtWidgets.QLabel):
             self._moved += abs(d.x()) + abs(d.y())
             self.panned.emit(d.x(), d.y())
             return
+        if self._sel_start is not None:
+            self._moved = abs(e.pos().x() - self._press_pos.x()) + abs(e.pos().y() - self._press_pos.y())
+            if self._moved >= 4:
+                pt = self._to_frac(QtCore.QPointF(e.pos()))
+                self.text_selecting.emit(self._sel_start, (pt.x(), pt.y()))
+            return
         if self.pick_enabled and self.objects:
             idx, mode = self._obj_hit(QtCore.QPointF(e.pos()))
             if idx >= 0:
@@ -517,7 +552,7 @@ class _PageLabel(QtWidgets.QLabel):
             if h != self._hover:
                 self._hover = h
                 self.update()
-            self.setCursor(QtCore.Qt.PointingHandCursor if h >= 0 else QtCore.Qt.OpenHandCursor)
+            self.setCursor(QtCore.Qt.PointingHandCursor if h >= 0 else QtCore.Qt.IBeamCursor)
         if not self.crop_enabled:
             return super().mouseMoveEvent(e)
         pos = QtCore.QPointF(e.pos())
@@ -571,11 +606,17 @@ class _PageLabel(QtWidgets.QLabel):
                 self.object_changed.emit(idx, (live.left(), live.top(), live.right(), live.bottom()))
             self.update()
             return
-        if self._pan_last is not None:
+        if self._pan_last is not None and e.button() == QtCore.Qt.MiddleButton:
             self._pan_last = None
-            self.setCursor(QtCore.Qt.CrossCursor if self.crop_enabled else QtCore.Qt.OpenHandCursor)
-            if self.pick_enabled and e.button() == QtCore.Qt.LeftButton and self._moved < 4:
-                self.region_clicked.emit(self._region_at(e.pos()))   # клік без перетягування
+            self.setCursor(QtCore.Qt.CrossCursor if self.crop_enabled else QtCore.Qt.IBeamCursor)
+            return
+        if self._sel_start is not None and e.button() == QtCore.Qt.LeftButton:
+            self._sel_start = None
+            if self._moved < 4:                 # клік без перетягування
+                if self.sel_rects:
+                    self.selection_cleared.emit()
+                if self.pick_enabled:
+                    self.region_clicked.emit(self._region_at(e.pos()))
             return
         if self._drag is None:
             return super().mouseReleaseEvent(e)
@@ -587,15 +628,44 @@ class _PageLabel(QtWidgets.QLabel):
         self.frame_changed.emit(self.frame_tuple())
 
 
+class _PageSlot(QtWidgets.QLabel):
+    """Неактивна сторінка у безперервному режимі: просто картинка; клацання робить її активною."""
+    activated = QtCore.pyqtSignal(int)
+
+    def __init__(self, index, parent=None):
+        super().__init__(parent)
+        self.index = index
+        self.key = None
+        self.setStyleSheet("background: white;")
+
+    def mousePressEvent(self, e):
+        if e.button() == QtCore.Qt.LeftButton:
+            self.activated.emit(self.index)
+        else:
+            super().mousePressEvent(e)
+
+
 class _Scroll(QtWidgets.QScrollArea):
     """Колесо миші масштабує (як у переглядачах PDF); пересування - перетягуванням."""
     zoom_requested = QtCore.pyqtSignal(int, QtCore.QPoint)   # delta, позиція у viewport
 
+    page_step = QtCore.pyqtSignal(int)                       # -1 / +1: колесо на краю сторінки
+
     def wheelEvent(self, e):
         delta = e.angleDelta().y()
-        if delta:
+        if not delta:
+            return e.accept()
+        if e.modifiers() & QtCore.Qt.ControlModifier:
             self.zoom_requested.emit(delta, self.viewport().mapFrom(self, e.pos()))
-        e.accept()
+            return e.accept()
+        bar = self.verticalScrollBar()
+        going_up = delta > 0
+        at_edge = bar.maximum() == bar.minimum() or (bar.value() <= bar.minimum() if going_up
+                                                      else bar.value() >= bar.maximum())
+        if at_edge:
+            self.page_step.emit(-1 if going_up else 1)
+            return e.accept()
+        super().wheelEvent(e)
 
 
 class PagePreview(QtWidgets.QWidget):
@@ -647,12 +717,31 @@ class PagePreview(QtWidgets.QWidget):
         self.view.object_changed.connect(self.object_moved.emit)
         self.view.place_clicked.connect(self.place_requested.emit)
         self.view.shape_drawn.connect(self.shape_finished.emit)
+        self.view.text_selecting.connect(self._on_text_selecting)
+        self.view.selection_cleared.connect(self.clear_text_selection)
+        self.view.context_requested.connect(self._context_menu)
+        self.view.copy_requested.connect(self._copy_selection)
+        self._sel_text = ""
+        self._step_stamp = 0.0
         self._ext_doc = False        # документ належить дії (не закривати тут)
         self.scroll = _Scroll()
         self.scroll.setWidgetResizable(False)
         self.scroll.setAlignment(QtCore.Qt.AlignCenter)
-        self.scroll.setWidget(self.view)
+        self.holder = QtWidgets.QWidget()          # контейнер: одна сторінка або стрічка всіх сторінок
+        self.view.setParent(self.holder)
+        self.scroll.setWidget(self.holder)
+        self._slots = []
+        self._layout = []                          # (x, y, w, h) кожної сторінки у безперервному режимі
+        self._view_key = None
+        from modules.common.settings import app_settings
+        self.continuous = str(app_settings().value("view/continuous", "false")).lower() == "true"
+        self._scroll_timer = QtCore.QTimer(self)
+        self._scroll_timer.setSingleShot(True)
+        self._scroll_timer.setInterval(30)
+        self._scroll_timer.timeout.connect(self._on_scrolled)
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._scroll_timer.start())
         self.scroll.zoom_requested.connect(self._wheel_zoom)
+        self.scroll.page_step.connect(self._page_step)
         lay.addWidget(self.scroll, 1)
 
         bar = QtWidgets.QHBoxLayout()
@@ -668,25 +757,42 @@ class PagePreview(QtWidgets.QWidget):
                 set_icon(b, icon)
             return b
 
-        self.btn_out = small("", "Зменшити (колесо миші)", lambda: self.zoom_by(1 / 1.25), 40, "zoom_out")
+        self.btn_out = small("", "Зменшити (Ctrl + колесо миші)", lambda: self.zoom_by(1 / 1.25), 40, "zoom_out")
         self.zoom_label = QtWidgets.QLabel("")
         self.zoom_label.setMinimumWidth(48)
         self.zoom_label.setAlignment(QtCore.Qt.AlignCenter)
-        self.btn_in = small("", "Збільшити (колесо миші)", lambda: self.zoom_by(1.25), 40, "zoom_in")
+        self.btn_in = small("", "Збільшити (Ctrl + колесо миші)", lambda: self.zoom_by(1.25), 40, "zoom_in")
         self.btn_fit = small("По вікну", "Показати сторінку цілком (подвійний клік)", self.fit_to_window, 104, "fit")
         self.btn_100 = small("100%", "Реальний розмір", self.actual_size, 78, "actual")
+        self.btn_mode = small("", "Показувати всі сторінки підряд (як у Word) або по одній", lambda: self.set_continuous(), 44,
+                              "view_scroll")
+        self.btn_mode.setCheckable(True)
+        self.btn_mode.setChecked(self.continuous)
         self.btn_prev = small("", "Попередня сторінка", lambda: self.goto(self.page - 1), 44, "chevron_left")
         self.btn_next = small("", "Наступна сторінка", lambda: self.goto(self.page + 1), 44, "chevron_right")
         self.label = QtWidgets.QLabel("")
         self.label.setAlignment(QtCore.Qt.AlignCenter)
         self.label.setMinimumWidth(90)
-        for w in (self.btn_out, self.zoom_label, self.btn_in, self.btn_fit, self.btn_100):
+        for w in (self.btn_out, self.zoom_label, self.btn_in, self.btn_fit, self.btn_100, self.btn_mode):
             bar.addWidget(w)
         bar.addStretch()
         for w in (self.btn_prev, self.label, self.btn_next):
             bar.addWidget(w)
         lay.addLayout(bar)
+        self._icon_names = {self.btn_out: "zoom_out", self.btn_in: "zoom_in", self.btn_fit: "fit",
+                            self.btn_100: "actual", self.btn_prev: "chevron_left", self.btn_next: "chevron_right"}
+        self._recolor_icons()
+        from theme import on_theme_changed
+        on_theme_changed(self._recolor_icons)
         self._update_nav()
+
+    def _recolor_icons(self):
+        """Іконки панелі мають колір тексту поточної теми (білі на світлих кнопках не видно)."""
+        from theme import COLORS
+        c = COLORS["text"]
+        for b, name in getattr(self, "_icon_names", {}).items():
+            set_icon(b, name, c)
+        set_icon(self.btn_mode, "view_scroll" if self.continuous else "view_single", c)
 
     # --- інструменти поверх перегляду -----------------------------------
     def set_rotation(self, degrees):
@@ -736,13 +842,13 @@ class PagePreview(QtWidgets.QWidget):
     def _zoom_to(self, scale, anchor=None):
         vp = self.scroll.viewport()
         anchor = anchor if anchor is not None else QtCore.QPoint(vp.width() // 2, vp.height() // 2)
-        old = self.view.size()
-        p = self.view.mapFrom(vp, anchor)
+        old = self.holder.size()
+        p = self.holder.mapFrom(vp, anchor)
         fx = p.x() / max(old.width(), 1)
         fy = p.y() / max(old.height(), 1)
         self.fit, self.scale = False, scale
         self._render()
-        new = self.view.size()
+        new = self.holder.size()
         self.scroll.horizontalScrollBar().setValue(round(fx * new.width() - anchor.x()))
         self.scroll.verticalScrollBar().setValue(round(fy * new.height() - anchor.y()))
 
@@ -774,6 +880,11 @@ class PagePreview(QtWidgets.QWidget):
             self._doc.close()
         self._doc, self._ext_doc = None, False
         self._rcache = {}
+        self._view_key = None
+        for sl in self._slots:
+            sl.key = None
+        self._sel_text = ""
+        self.view.set_selection([])
 
     # --- вибір текстових областей (редагування тексту) ----------------------
     def set_pick_mode(self, on):
@@ -943,8 +1054,102 @@ class PagePreview(QtWidgets.QWidget):
         count = self._page_count()
         if count and 0 <= n < count:
             self.page = n
+            self.clear_text_selection()
             self._render()
+            if self._cont():
+                self._scroll_to_page(n)
             self.page_changed.emit(n)
+
+    def _page_step(self, d):
+        """Колесо на краю сторінки гортає до сусідньої (не частіше, ніж раз на чверть секунди)."""
+        import time
+        if self._cont():
+            return
+        now = time.monotonic()
+        n = self.page + d
+        if now - self._step_stamp < 0.25 or not (0 <= n < self._page_count()):
+            return
+        self._step_stamp = now
+        self.goto(n)
+        bar = self.scroll.verticalScrollBar()
+        bar.setValue(bar.maximum() if d < 0 else bar.minimum())
+
+    # --- виділення й копіювання тексту -------------------------------------------
+    def _words(self):
+        if self._doc is None or not len(self._doc) or not (0 <= self.page < len(self._doc)):
+            return [], None
+        page = self._doc[self.page]
+        mat = page.rotation_matrix
+        words = []
+        for w in page.get_text("words"):
+            r = pymupdf.Rect(w[:4]) * mat
+            words.append((r, w[4], (w[5], w[6])))
+        return words, page
+
+    def _on_text_selecting(self, start, cur):
+        words, page = self._words()
+        if not words:
+            return
+        pr = page.rect
+
+        def to_page(pt):
+            return pymupdf.Point(pr.x0 + pt[0] * pr.width, pr.y0 + pt[1] * pr.height)
+
+        def nearest(pt):
+            best, bd = 0, 1e18
+            for i, (r, _t, _k) in enumerate(words):
+                dx = max(r.x0 - pt.x, 0, pt.x - r.x1)
+                dy = max(r.y0 - pt.y, 0, pt.y - r.y1)
+                d = dy * 4 + dx                   # слово в тому ж рядку ближче, ніж у сусідньому
+                if d < bd:
+                    best, bd = i, d
+            return best
+        a, b = nearest(to_page(start)), nearest(to_page(cur))
+        lo, hi = min(a, b), max(a, b)
+        chosen = words[lo:hi + 1]
+        lines, rects, last = [], [], None
+        for r, t, key in chosen:
+            if key != last:
+                lines.append([t])
+                rects.append(pymupdf.Rect(r))
+            else:
+                lines[-1].append(t)
+                rects[-1] |= r
+            last = key
+        self._sel_text = "\n".join(" ".join(x) for x in lines)
+        w, h = max(pr.width, 1e-6), max(pr.height, 1e-6)
+        self.view.set_selection([QtCore.QRectF((r.x0 - pr.x0) / w, (r.y0 - pr.y0) / h, r.width / w, r.height / h)
+                                 for r in rects])
+
+    def clear_text_selection(self):
+        self._sel_text = ""
+        self.view.set_selection([])
+
+    def selected_text(self):
+        return self._sel_text
+
+    def _copy_selection(self):
+        if self._sel_text:
+            QtWidgets.QApplication.clipboard().setText(self._sel_text)
+            return True
+        return False
+
+    def select_all_text(self):
+        words, page = self._words()
+        if not words:
+            return
+        self._on_text_selecting((0.0, 0.0), (1.0, 1.0))
+
+    def _context_menu(self, gpos):
+        menu = QtWidgets.QMenu(self)
+        act_copy = menu.addAction("Копіювати")
+        act_copy.setEnabled(bool(self._sel_text))
+        act_all = menu.addAction("Вибрати весь текст сторінки")
+        chosen = menu.exec_(gpos)
+        if chosen is act_copy:
+            self._copy_selection()
+        elif chosen is act_all:
+            self.select_all_text()
 
     def _page_count(self):
         if self._doc is not None:
@@ -958,18 +1163,180 @@ class PagePreview(QtWidgets.QWidget):
         self.btn_next.setEnabled(n > 1 and self.page < n - 1)
         for b in (self.btn_in, self.btn_out, self.btn_fit, self.btn_100):
             b.setEnabled(bool(n))
+        self.btn_mode.setEnabled(self._doc is not None and n > 1)
         self.zoom_label.setText(f"{round(self.scale / self._unit() * 100)}%" if n else "")
 
     def _show_text(self, text):
+        self._hide_slots()
         self.view.setPixmap(QtGui.QPixmap())
         self.view.setText(text)
         self.view.setFixedSize(self.scroll.viewport().size())
+        self._sync_holder()
+
+    def _sync_holder(self):
+        """В одностор. режимі контейнер має розмір сторінки (як раніше сама сторінка була вмістом)."""
+        self.view.move(0, 0)
+        self.view.show()
+        self.holder.setFixedSize(self.view.size())
+
+    # --- безперервний режим: усі сторінки підряд -----------------------------------
+    MARGIN, GAP = 12, 12
+
+    def _cont(self):
+        return bool(self.continuous and self._doc is not None and len(self._doc) > 0)
+
+    def set_continuous(self, on=None):
+        on = self.btn_mode.isChecked() if on is None else bool(on)
+        self.continuous = on
+        self.btn_mode.setChecked(on)
+        self._recolor_icons()
+        from modules.common.settings import app_settings
+        app_settings().setValue("view/continuous", "true" if on else "false")
+        self._view_key = None
+        self._render()
+        if on and self._cont():
+            self._scroll_to_page(self.page)
+
+    def _hide_slots(self):
+        for sl in self._slots:
+            sl.hide()
+            sl.clear()
+            sl.key = None
+
+    def _page_size(self, i):
+        r = self._doc[i].rect
+        w, h = r.width, r.height
+        return (h, w) if self.rotation in (90, 270) else (w, h)
+
+    def _page_pix(self, i, scale):
+        key = (i, round(scale, 4), self.rotation)
+        pix = self._rcache.get(key)
+        if pix is None:
+            m = pymupdf.Matrix(scale, scale).prerotate(self.rotation)
+            p = self._doc[i].get_pixmap(matrix=m, alpha=False)
+            img = QtGui.QImage(p.samples, p.width, p.height, p.stride, QtGui.QImage.Format_RGB888)
+            pix = QtGui.QPixmap.fromImage(img.copy())
+            if len(self._rcache) >= (10 if self._cont() else 4):
+                self._rcache.pop(next(iter(self._rcache)))
+            self._rcache[key] = pix
+        return key, pix
+
+    def _render_cont(self):
+        n = len(self._doc)
+        sizes = [self._page_size(i) for i in range(n)]
+        maxw, maxh = max(w for w, _ in sizes), max(h for _, h in sizes)
+        box = self.scroll.viewport().size()
+        if self.fit:                                   # «по вікну» у стрічці = за шириною сторінки
+            fit = max(box.width() - 2 * self.MARGIN - 4, 100) / maxw
+            self.scale = self._clamp_scale(fit, maxw, maxh)
+        scale = self._clamp_scale(self.scale, maxw, maxh)
+        self.scale = scale
+        self.view.px_per_pt = scale
+        W = round(maxw * scale) + 2 * self.MARGIN
+        y = self.MARGIN
+        self._layout = []
+        for w, h in sizes:
+            pw, ph = round(w * scale), round(h * scale)
+            self._layout.append(((W - pw) // 2, y, pw, ph))
+            y += ph + self.GAP
+        self.holder.setFixedSize(W, y - self.GAP + self.MARGIN)
+        if len(self._slots) != n:
+            for sl in self._slots:
+                sl.deleteLater()
+            self._slots = []
+            for i in range(n):
+                sl = _PageSlot(i, self.holder)
+                sl.activated.connect(self._activate)
+                self._slots.append(sl)
+        self.page = min(max(self.page, 0), n - 1)
+        self.view.setText("")
+        self._place_pages()
+        self._update_nav()
+        self._paint_visible()
+        if self.view.inline_active():
+            self.update_inline_editor(self._inline_pt, self._inline_font, self._inline_color)
+
+    def _place_pages(self):
+        for i, (x, y, w, h) in enumerate(self._layout):
+            if i == self.page:
+                self._slots[i].hide()
+                self.view.setFixedSize(w, h)            # у одностор. режимі розмір був зафіксований
+                self.view.move(x, y)
+                self.view.show()
+                self.view.raise_()
+            else:
+                self._slots[i].setGeometry(x, y, w, h)
+                self._slots[i].show()
+
+    def _visible_range(self):
+        vp = self.scroll.viewport()
+        top = self.scroll.verticalScrollBar().value() - vp.height() // 2     # запас у пів екрана
+        bottom = self.scroll.verticalScrollBar().value() + vp.height() + vp.height() // 2
+        return [i for i, (_x, y, _w, h) in enumerate(self._layout) if y + h >= top and y <= bottom]
+
+    def _paint_visible(self):
+        if not self._cont() or len(self._layout) != len(self._slots):
+            return
+        vis = set(self._visible_range())
+        for i, sl in enumerate(self._slots):
+            if i == self.page:
+                if i in vis or self.view.pixmap() is None or self.view.pixmap().isNull():
+                    key, pix = self._page_pix(i, self.scale)
+                    if self._view_key != key:
+                        self.view.setPixmap(pix)
+                        self._view_key = key
+                continue
+            if i in vis:
+                key, pix = self._page_pix(i, self.scale)
+                if sl.key != key:
+                    sl.setPixmap(pix)
+                    sl.key = key
+            elif sl.key is not None:
+                sl.clear()
+                sl.key = None
+
+    def _scroll_to_page(self, n):
+        if 0 <= n < len(self._layout):
+            self.scroll.verticalScrollBar().setValue(max(self._layout[n][1] - self.MARGIN, 0))
+
+    def _on_scrolled(self):
+        if not self._cont():
+            return
+        self._paint_visible()
+        bar = self.scroll.verticalScrollBar()
+        mid = bar.value() + self.scroll.viewport().height() // 2
+        target = None
+        for i, (_x, y, _w, h) in enumerate(self._layout):
+            if mid < y + h + self.GAP // 2:
+                target = i
+                break
+        if target is None:
+            target = len(self._layout) - 1
+        busy = self.view.inline_active() or self.view._drawing is not None or self.view._obj_drag is not None
+        if target is not None and target != self.page and not busy:
+            self._activate(target)
+
+    def _activate(self, n):
+        """Робить сторінку активною (на ній працюють інструменти редактора)."""
+        if not self._cont() or n == self.page or not (0 <= n < len(self._layout)):
+            return
+        self.page = n
+        self.clear_text_selection()
+        self.view.setPixmap(QtGui.QPixmap())
+        self._view_key = None
+        self._place_pages()
+        self._paint_visible()
+        self._update_nav()
+        self.page_changed.emit(n)
 
     def _render(self):
         wf = self.wf
         if wf is None:
             self._update_nav()
             return self._show_text("Виберіть файл у списку,\nщоб побачити його сторінки.")
+        if self._cont():
+            return self._render_cont()
+        self._hide_slots()
         bw, bh = self._base_size()
         if not (bw and bh):
             self._update_nav()
@@ -1006,6 +1373,7 @@ class PagePreview(QtWidgets.QWidget):
         self.view.setText("")
         self.view.setPixmap(pix)
         self.view.setFixedSize(pix.size())
+        self._sync_holder()
         if self.view.inline_active():                  # масштаб змінився - перераховуємо шрифт редактора
             self.update_inline_editor(self._inline_pt, self._inline_font, self._inline_color)
 

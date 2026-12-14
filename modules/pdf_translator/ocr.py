@@ -98,7 +98,16 @@ def preprocess_for_ocr(pil_img):
 
 
 _LATIN_LANGS = "eng"
-_CYRILLIC_LANGS = "ukr+rus"
+_CYRILLIC_LANGS = "ukr+rus+eng"
+
+
+def with_latin(lang):
+    """До кириличних мов додаємо eng: без нього цифри й латиниця в українських документах
+    розпізнаються помітно гірше (3 -> 5, 7 -> 1, дати й номери)."""
+    parts = [p for p in str(lang).split("+") if p]
+    if parts and "eng" not in parts:
+        parts.append("eng")
+    return "+".join(parts) or "eng"
 
 
 def _run_tesseract_pass(proc_img, lang, config):
@@ -205,13 +214,10 @@ def _group_words_into_lines(words):
 
         for row in rows:
             row_words = sorted(row["words"], key=lambda w: w["x"])
-            gaps = [
-                row_words[i]["x"] - (row_words[i - 1]["x"] + row_words[i - 1]["w"])
-                for i in range(1, len(row_words))
-            ]
-            median_gap = sorted(gaps)[len(gaps) // 2] if gaps else 0
             avg_h = sum(w["h"] for w in row_words) / len(row_words)
-            split_threshold = max(median_gap * 3, avg_h * 3, 50)
+            # звичайний пробіл - частка висоти рядка; більший розрив - уже окреме поле/колонка
+            # (раніше для рядка з двох слів медіана дорівнювала єдиному розриву, і поле не відділялось)
+            split_threshold = max(avg_h * 2.5, 30)
 
             current = [row_words[0]]
             for i in range(1, len(row_words)):
@@ -235,7 +241,7 @@ def ocr_lines_from_image(pil_img, min_confidence=0, source_lang="auto"):
     scale_back_x = pil_img.width / proc_img.width
     scale_back_y = pil_img.height / proc_img.height
 
-    config = "--oem 1 --psm 6"
+    config = "--oem 1 --psm 4"      # колонка тексту змінного розміру: краще за psm 6 для документів із полями
 
     if source_lang == "auto":
         data_latin = _run_tesseract_pass(proc_img, _LATIN_LANGS, config)
@@ -247,7 +253,7 @@ def ocr_lines_from_image(pil_img, min_confidence=0, source_lang="auto"):
         data, score = (data_latin, score_latin) if score_latin >= score_cyr else (
             data_cyr, score_cyr)
     else:
-        data = _run_tesseract_pass(proc_img, source_lang, config)
+        data = _run_tesseract_pass(proc_img, with_latin(source_lang), config)
         score = _pass_score(data)
 
     words = _extract_words(data, min_confidence)

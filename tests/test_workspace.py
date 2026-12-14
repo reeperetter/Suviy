@@ -1331,14 +1331,19 @@ def test_original_annotations_become_objects(qapp, tmp_path):
 def test_wheel_does_not_change_combo(qapp):
     from PyQt5 import QtCore, QtGui, QtWidgets
     import theme
-    theme.install_wheel_guard(qapp)
+    guard = theme.install_wheel_guard(qapp)
     cb = QtWidgets.QComboBox()
     cb.addItems(["a", "b", "c"])
     cb.show()
     ev = QtGui.QWheelEvent(QtCore.QPointF(5, 5), QtCore.QPointF(5, 5), QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
                            QtCore.Qt.NoButton, QtCore.Qt.NoModifier, QtCore.Qt.NoScrollPhase, False)
-    QtWidgets.QApplication.sendEvent(cb, ev)
-    assert cb.currentIndex() == 0
+    try:
+        QtWidgets.QApplication.sendEvent(cb, ev)
+        assert cb.currentIndex() == 0
+    finally:
+        qapp.removeEventFilter(guard)       # спільний QApplication не має лишатися з фільтром
+        guard.deleteLater()
+        cb.deleteLater()
 
 
 def test_note_tool_places_note_on_click(qapp, tmp_path, monkeypatch):

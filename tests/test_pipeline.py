@@ -107,3 +107,25 @@ def test_tessdata_user_dir_missing_lang_is_detected_and_healed(tmp_path, monkeyp
     ts.use_user_tessdata()                       # самолікування: докопіювали з системної теки
     assert ts.missing_languages("ukr") == []
     assert (root / "ukr.traineddata").is_file() and (root / "tessdata" / "ukr.traineddata").is_file()
+
+
+def test_ocr_adds_latin_to_cyrillic_languages():
+    from modules.pdf_translator.ocr import with_latin
+    assert with_latin("ukr") == "ukr+eng"
+    assert with_latin("ukr+rus") == "ukr+rus+eng"
+    assert with_latin("ukr+eng") == "ukr+eng"
+    assert with_latin("eng") == "eng"
+
+
+def test_ocr_fields_in_one_row_are_not_merged():
+    """Два поля в одному рядку (мітка зліва й значення справа) - окремі блоки, а не один рядок."""
+    from modules.pdf_translator.ocr import _group_words_into_lines
+    words = [
+        {"text": "Не", "x": 100, "y": 100, "w": 40, "h": 30},
+        {"text": "непридатні", "x": 560, "y": 100, "w": 200, "h": 30},
+    ]
+    groups = _group_words_into_lines(words)
+    assert [[w["text"] for w in g] for g in groups] == [["Не"], ["непридатні"]]
+    # звичайні пробіли між словами рядок не розривають
+    near = [{"text": t, "x": 100 + i * 60, "y": 100, "w": 50, "h": 30} for i, t in enumerate(["Звичайний", "текст", "рядка"])]
+    assert len(_group_words_into_lines(near)) == 1

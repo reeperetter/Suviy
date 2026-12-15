@@ -1524,3 +1524,54 @@ def test_settings_log_button_in_about_and_integrate_button_compact(qapp, monkeyp
     assert integrate.width() < w.width() // 2            # не розтягується на всю ширину
     integrate.hide()
     w.close()
+
+
+def test_continuous_selection_across_pages_and_search_everywhere(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "x.pdf", 3, "Hello old world")])
+    page.resize(1000, 700)
+    page.show()
+    page.action_buttons["edit"].click()
+    act = page.current
+    pv = page.preview
+    pv.set_continuous(True)
+    pv.goto(0)
+    # виділення від початку першої сторінки до кінця третьої
+    start = (0.0, 0.0)
+    third_y = (pv._layout[2][1] + pv._layout[2][3] - pv.view.y()) / pv.view.height()
+    pv.view.text_selecting.emit(start, (1.0, third_y))
+    assert pv.selected_text().count("Hello old world") == 3
+    assert set(pv._sel_pages) == {0, 1, 2}
+    assert pv._slots[1].sel and pv._slots[2].sel and pv.view.sel_rects       # підсвічено на кожній сторінці
+    pv.clear_text_selection()
+    assert not pv._slots[1].sel and not pv.view.sel_rects
+    # пошук підсвічує збіги на всіх сторінках стрічки
+    act.search_edit.setText("old")
+    act.search_run()
+    assert len(act.matches) == 3
+    assert pv._slots[1].found and pv._slots[2].found and pv.view.found
+    pv.set_continuous(False)
+
+
+def test_keyboard_navigation_between_pages(qapp, tmp_path):
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "k.pdf", 4, "Hello")])
+    page.resize(1000, 700)
+    page.show()
+    pv = page.preview
+    pv.goto(0)
+
+    def key(k):
+        for t in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+            QtWidgets.QApplication.sendEvent(pv.scroll, QtGui.QKeyEvent(t, k, QtCore.Qt.NoModifier))
+    key(QtCore.Qt.Key_End)
+    assert pv.page == 3
+    key(QtCore.Qt.Key_Home)
+    assert pv.page == 0
+    key(QtCore.Qt.Key_PageDown)                 # сторінка вміщується у вікно: PgDn гортає далі
+    assert pv.page == 1
+    pv.set_continuous(True)
+    key(QtCore.Qt.Key_End)
+    assert pv.page == 3 and pv.scroll.verticalScrollBar().value() > 0
+    key(QtCore.Qt.Key_Home)
+    assert pv.page == 0 and pv.scroll.verticalScrollBar().value() == 0
+    pv.set_continuous(False)

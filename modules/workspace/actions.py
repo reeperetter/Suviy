@@ -1959,6 +1959,14 @@ class EditTextAction(Action):
     def _search_paint(self):
         if self.preview is None or self.work is None or not len(self.work):
             return
+        if getattr(self.preview, "_cont", lambda: False)():          # стрічка: збіги видно на всіх сторінках
+            per = {}
+            for i, (p, r) in enumerate(self.matches):
+                rects, cur = per.setdefault(p, ([], -1))
+                if i == self.match_idx:
+                    per[p] = (rects, len(rects))
+                rects.append(tuple(pymupdf.Rect(r) * self.work[p].rotation_matrix))
+            return self.preview.set_found_pages(per)
         pno = min(self._page_no(), len(self.work) - 1)
         rot = self.work[pno].rotation_matrix
         rects, cur = [], -1

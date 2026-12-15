@@ -696,7 +696,32 @@ class _PageSlot(QtWidgets.QLabel):
         super().__init__(parent)
         self.index = index
         self.key = None
+        self.found, self.found_cur, self.sel = [], -1, []
         self.setStyleSheet("background: white;")
+
+    def set_overlays(self, found, found_cur, sel):
+        if (found, found_cur, sel) != (self.found, self.found_cur, self.sel):
+            self.found, self.found_cur, self.sel = list(found), found_cur, list(sel)
+            self.update()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not (self.found or self.sel):
+            return
+        p = QtGui.QPainter(self)
+        w, h = self.width(), self.height()
+
+        def px(f):
+            return QtCore.QRectF(f.x() * w, f.y() * h, f.width() * w, f.height() * h).adjusted(-1, -1, 1, 1)
+        for i, f in enumerate(self.found):
+            cur = i == self.found_cur
+            p.setPen(QtGui.QPen(QtGui.QColor(230, 120, 0), 2) if cur else QtCore.Qt.NoPen)
+            p.setBrush(QtGui.QColor(255, 140, 0, 120) if cur else QtGui.QColor(255, 225, 0, 110))
+            p.drawRect(px(f))
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(60, 130, 230, 100))
+        for f in self.sel:
+            p.drawRect(px(f))
 
     def mousePressEvent(self, e):
         if e.button() == QtCore.Qt.LeftButton:
@@ -710,6 +735,20 @@ class _Scroll(QtWidgets.QScrollArea):
     zoom_requested = QtCore.pyqtSignal(int, QtCore.QPoint)   # delta, позиція у viewport
 
     page_step = QtCore.pyqtSignal(int)                       # -1 / +1: колесо на краю сторінки
+    page_jump = QtCore.pyqtSignal(int)                       # 0 - на першу, 1 - на останню сторінку
+
+    def keyPressEvent(self, e):
+        key = e.key()
+        if key in (QtCore.Qt.Key_PageDown, QtCore.Qt.Key_PageUp) and not e.modifiers():
+            bar = self.verticalScrollBar()
+            down = key == QtCore.Qt.Key_PageDown
+            if bar.maximum() == bar.minimum() or (bar.value() >= bar.maximum() if down else bar.value() <= bar.minimum()):
+                self.page_step.emit(1 if down else -1)            # на краю сторінки - до сусідньої
+                return e.accept()
+        elif key in (QtCore.Qt.Key_Home, QtCore.Qt.Key_End) and not (e.modifiers() & ~QtCore.Qt.ControlModifier):
+            self.page_jump.emit(0 if key == QtCore.Qt.Key_Home else 1)
+            return e.accept()
+        super().keyPressEvent(e)
 
     def wheelEvent(self, e):
         delta = e.angleDelta().y()
@@ -802,6 +841,7 @@ class PagePreview(QtWidgets.QWidget):
         self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._scroll_timer.start())
         self.scroll.zoom_requested.connect(self._wheel_zoom)
         self.scroll.page_step.connect(self._page_step)
+        self.scroll.page_jump.connect(self._page_jump)
         self.thumbs = QtWidgets.QListWidget()          # смуга мініатюр сторінок
         self.thumbs.setViewMode(QtWidgets.QListView.ListMode)
         self.thumbs.setIconSize(QtCore.QSize(88, 120))
@@ -973,6 +1013,7 @@ class PagePreview(QtWidgets.QWidget):
         for sl in self._slots:
             sl.key = None
         self._sel_text = ""
+        self._sel_pages = {}
         self.view.set_selection([])
 
     # --- вибір текстових областей (редагування тексту) ----------------------
@@ -1033,12 +1074,20 @@ class PagePreview(QtWidgets.QWidget):
 
     def set_found(self, rects, current=-1):
         """rects - прямокутники знайденого тексту у координатах поточної (повернутої) сторінки."""
-        if self._doc is None or not len(self._doc):
-            return self.view.set_found([], -1)
-        r = self._doc[self.page].rect
-        w, h = max(r.width, 1e-6), max(r.height, 1e-6)
-        self.view.set_found([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
-                             for (x0, y0, x1, y1) in rects], current)
+        self.set_found_pages({self.page: (rects, current)} if rects else {})
+
+    def set_found_pages(self, per_page):
+        """per_page: {сторінка: (прямокутники у координатах повернутої сторінки, індекс поточного)}."""
+        self._found_pages = {}
+        if self._doc is not None and len(self._doc):
+            for pno, (rects, cur) in per_page.items():
+                if not (0 <= pno < len(self._doc)):
+                    continue
+                r = self._doc[pno].rect
+                w, h = max(r.width, 1e-6), max(r.height, 1e-6)
+                self._found_pages[pno] = ([QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h)
+                                           for (x0, y0, x1, y1) in rects], cur)
+        self._refresh_overlays()
 
     def frac_to_page(self, frac):
         """Частки перегляду (l, t, r, b) -> координати поточної (повернутої) сторінки."""
@@ -1167,56 +1216,132 @@ class PagePreview(QtWidgets.QWidget):
         bar = self.scroll.verticalScrollBar()
         bar.setValue(bar.maximum() if d < 0 else bar.minimum())
 
+    def _page_jump(self, which):
+        """Home / End: на першу чи останню сторінку (у стрічці - прокручує до неї)."""
+        n = self._page_count()
+        if n:
+            self.goto(0 if which == 0 else n - 1)
+            if not self._cont():
+                bar = self.scroll.verticalScrollBar()
+                bar.setValue(bar.minimum() if which == 0 else bar.maximum())
+
     # --- виділення й копіювання тексту -------------------------------------------
-    def _words(self):
-        if self._doc is None or not len(self._doc) or not (0 <= self.page < len(self._doc)):
+    def _page_words(self, i):
+        if self._doc is None or not (0 <= i < len(self._doc)):
             return [], None
-        page = self._doc[self.page]
+        page = self._doc[i]
         mat = page.rotation_matrix
         words = []
         for w in page.get_text("words"):
-            r = pymupdf.Rect(w[:4]) * mat
-            words.append((r, w[4], (w[5], w[6])))
+            words.append((pymupdf.Rect(w[:4]) * mat, w[4], (w[5], w[6])))
         return words, page
 
+    def _words(self):
+        return self._page_words(self.page)
+
+    @staticmethod
+    def _nearest_word(words, pt):
+        best, bd = 0, 1e18
+        for i, (r, _t, _k) in enumerate(words):
+            dx = max(r.x0 - pt.x, 0, pt.x - r.x1)
+            dy = max(r.y0 - pt.y, 0, pt.y - r.y1)
+            d = dy * 4 + dx                       # слово в тому ж рядку ближче, ніж у сусідньому
+            if d < bd:
+                best, bd = i, d
+        return best
+
+    def _page_under(self, cur):
+        """У безперервному режимі: яка сторінка під точкою cur (частки активної сторінки) і де на ній."""
+        v = self.view
+        gx, gy = v.x() + cur[0] * v.width(), v.y() + cur[1] * v.height()
+        n = len(self._layout)
+        idx = n - 1
+        for i, (_x, y, _w, h) in enumerate(self._layout):
+            if gy < y + h + self.GAP / 2:
+                idx = i
+                break
+        x, y, w, h = self._layout[idx]
+        return idx, ((gx - x) / max(w, 1), (gy - y) / max(h, 1))
+
+    def _autoscroll(self):
+        """Під час виділення курсор за межами вікна підкручує стрічку."""
+        vp = self.scroll.viewport()
+        y = vp.mapFromGlobal(QtGui.QCursor.pos()).y()
+        bar = self.scroll.verticalScrollBar()
+        if y < 0:
+            bar.setValue(bar.value() + y // 3 - 8)
+        elif y > vp.height():
+            bar.setValue(bar.value() + (y - vp.height()) // 3 + 8)
+
     def _on_text_selecting(self, start, cur):
-        words, page = self._words()
-        if not words:
+        a_page = self.page
+        b_page, cur_b = a_page, cur
+        if self._cont():
+            self._autoscroll()
+            b_page, cur_b = self._page_under(cur)
+        pages = {}
+        words_a, page_a = self._page_words(a_page)
+        words_b, page_b = (words_a, page_a) if b_page == a_page else self._page_words(b_page)
+        if page_a is None or page_b is None:
             return
-        pr = page.rect
 
-        def to_page(pt):
+        def to_page(page, pt):
+            pr = page.rect
             return pymupdf.Point(pr.x0 + pt[0] * pr.width, pr.y0 + pt[1] * pr.height)
+        ia = self._nearest_word(words_a, to_page(page_a, start)) if words_a else 0
+        ib = self._nearest_word(words_b, to_page(page_b, cur_b)) if words_b else 0
+        if a_page == b_page:
+            lo, hi = min(ia, ib), max(ia, ib)
+            pages[a_page] = (words_a, lo, hi)
+        else:
+            first, last = (a_page, b_page) if a_page < b_page else (b_page, a_page)
+            i_first, i_last = (ia, ib) if a_page < b_page else (ib, ia)
+            for pno in range(first, last + 1):
+                w, _pg = self._page_words(pno)
+                if pno == first:
+                    pages[pno] = (w, i_first, len(w) - 1)
+                elif pno == last:
+                    pages[pno] = (w, 0, i_last)
+                else:
+                    pages[pno] = (w, 0, len(w) - 1)
+        texts, rects_by_page = [], {}
+        for pno in sorted(pages):
+            words, lo, hi = pages[pno]
+            if not words or hi < lo:
+                continue
+            lines, rects, last_key = [], [], None
+            for r, t, key in words[lo:hi + 1]:
+                if key != last_key:
+                    lines.append([t])
+                    rects.append(pymupdf.Rect(r))
+                else:
+                    lines[-1].append(t)
+                    rects[-1] |= r
+                last_key = key
+            texts.append("\n".join(" ".join(x) for x in lines))
+            pr = self._doc[pno].rect
+            w_, h_ = max(pr.width, 1e-6), max(pr.height, 1e-6)
+            rects_by_page[pno] = [QtCore.QRectF((r.x0 - pr.x0) / w_, (r.y0 - pr.y0) / h_, r.width / w_, r.height / h_)
+                                  for r in rects]
+        self._sel_text = "\n\n".join(texts)
+        self._sel_pages = rects_by_page
+        self._refresh_overlays()
 
-        def nearest(pt):
-            best, bd = 0, 1e18
-            for i, (r, _t, _k) in enumerate(words):
-                dx = max(r.x0 - pt.x, 0, pt.x - r.x1)
-                dy = max(r.y0 - pt.y, 0, pt.y - r.y1)
-                d = dy * 4 + dx                   # слово в тому ж рядку ближче, ніж у сусідньому
-                if d < bd:
-                    best, bd = i, d
-            return best
-        a, b = nearest(to_page(start)), nearest(to_page(cur))
-        lo, hi = min(a, b), max(a, b)
-        chosen = words[lo:hi + 1]
-        lines, rects, last = [], [], None
-        for r, t, key in chosen:
-            if key != last:
-                lines.append([t])
-                rects.append(pymupdf.Rect(r))
-            else:
-                lines[-1].append(t)
-                rects[-1] |= r
-            last = key
-        self._sel_text = "\n".join(" ".join(x) for x in lines)
-        w, h = max(pr.width, 1e-6), max(pr.height, 1e-6)
-        self.view.set_selection([QtCore.QRectF((r.x0 - pr.x0) / w, (r.y0 - pr.y0) / h, r.width / w, r.height / h)
-                                 for r in rects])
+    def _refresh_overlays(self):
+        """Підсвітка знайденого й виділеного: активна сторінка - у view, решта - у слотах."""
+        sel = getattr(self, "_sel_pages", {})
+        found = getattr(self, "_found_pages", {})
+        self.view.set_selection(sel.get(self.page, []))
+        fr, fc = found.get(self.page, ([], -1))
+        self.view.set_found(fr, fc)
+        for i, sl in enumerate(self._slots):
+            f, c = found.get(i, ([], -1))
+            sl.set_overlays(f, c, sel.get(i, []))
 
     def clear_text_selection(self):
         self._sel_text = ""
-        self.view.set_selection([])
+        self._sel_pages = {}
+        self._refresh_overlays()
 
     def selected_text(self):
         return self._sel_text
@@ -1392,7 +1517,8 @@ class PagePreview(QtWidgets.QWidget):
         maxw, maxh = max(w for w, _ in sizes), max(h for _, h in sizes)
         box = self.scroll.viewport().size()
         if self.fit:                                   # «по вікну» у стрічці = за шириною сторінки
-            fit = max(box.width() - 2 * self.MARGIN - 4, 100) / maxw
+            sb = self.scroll.verticalScrollBar().sizeHint().width()     # місце під вертикальну смугу
+            fit = max(box.width() - 2 * self.MARGIN - sb - 4, 100) / maxw
             self.scale = self._clamp_scale(fit, maxw, maxh)
         scale = self._clamp_scale(self.scale, maxw, maxh)
         self.scale = scale
@@ -1418,6 +1544,7 @@ class PagePreview(QtWidgets.QWidget):
         self._place_pages()
         self._update_nav()
         self._paint_visible()
+        self._refresh_overlays()
         if self.view.inline_active():
             self.update_inline_editor(self._inline_pt, self._inline_font, self._inline_color)
 
@@ -1477,7 +1604,8 @@ class PagePreview(QtWidgets.QWidget):
                 break
         if target is None:
             target = len(self._layout) - 1
-        busy = self.view.inline_active() or self.view._drawing is not None or self.view._obj_drag is not None
+        busy = (self.view.inline_active() or self.view._drawing is not None or self.view._obj_drag is not None
+                or self.view._sel_start is not None)
         if target is not None and target != self.page and not busy:
             self._activate(target)
 
@@ -1486,10 +1614,10 @@ class PagePreview(QtWidgets.QWidget):
         if not self._cont() or n == self.page or not (0 <= n < len(self._layout)):
             return
         self.page = n
-        self.clear_text_selection()
         self.view.setPixmap(QtGui.QPixmap())
         self._view_key = None
         self._place_pages()
+        self._refresh_overlays()
         self._paint_visible()
         self._update_nav()
         self.page_changed.emit(n)

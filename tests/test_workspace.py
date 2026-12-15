@@ -1505,3 +1505,22 @@ def test_thumbnail_strip_navigates_pages(qapp, tmp_path):
     assert pv.thumbs.currentRow() == 5
     pv.set_thumbs(False)
     assert pv.thumbs.isHidden()
+
+
+def test_settings_log_button_in_about_and_integrate_button_compact(qapp, monkeypatch):
+    from PyQt5 import QtWidgets
+    from modules.common import desktop_integration as di
+    monkeypatch.setattr(di, "appimage_path", lambda: "/tmp/x.AppImage")
+    monkeypatch.setattr(di, "is_integrated", lambda p=None: False)
+    from settings_page import SettingsPage
+    w = SettingsPage()
+    w.resize(900, 600)
+    w.show()
+    qapp.processEvents()
+    btns = {b.text(): b for b in w.findChildren(QtWidgets.QPushButton)}
+    assert "Відкрити теку журналів" in btns
+    integrate = w.btn_integrate
+    assert not integrate.isHidden()
+    assert integrate.width() < w.width() // 2            # не розтягується на всю ширину
+    integrate.hide()
+    w.close()

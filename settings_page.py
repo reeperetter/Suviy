@@ -124,6 +124,12 @@ class SettingsPage(QtWidgets.QWidget):
         btn_rel.setObjectName("BtnSecondary")
         btn_rel.clicked.connect(lambda: self.open_releases_requested.emit())
         row.addWidget(btn_rel)
+        btn_log = QtWidgets.QPushButton("Відкрити теку журналів")
+        set_icon(btn_log, "folder")
+        btn_log.setObjectName("BtnSecondary")
+        btn_log.setToolTip("Журнали роботи програми й розпізнавання: їх варто надсилати, якщо щось працює неправильно.")
+        btn_log.clicked.connect(lambda: _open_dir(crashlog.log_dir(), self))
+        row.addWidget(btn_log)
         row.addStretch()
         sec.addLayout(row)
         self.update_status = self._muted("")
@@ -135,7 +141,11 @@ class SettingsPage(QtWidgets.QWidget):
                 "Створює ярлик у ~/.local/share/applications та іконку, щоб на панелі задач "
                 "і в меню була іконка програми, а не стандартна.")
             self.btn_integrate.clicked.connect(self._integrate_desktop)
-            sec.addWidget(self.btn_integrate)
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(self.btn_integrate)
+            row.addStretch()
+            sec.addLayout(row)
+            self.btn_integrate.setVisible(not desktop_integration.is_integrated(desktop_integration.appimage_path()))
 
         # --- Вигляд ---
         sec = self._section(lay, "Вигляд")
@@ -208,14 +218,6 @@ class SettingsPage(QtWidgets.QWidget):
             row.addWidget(b)
         row.addStretch()
         sec.addLayout(row)
-        row = QtWidgets.QHBoxLayout()
-        btn_log = QtWidgets.QPushButton("Відкрити теку журналів")
-        set_icon(btn_log, "folder")
-        btn_log.setObjectName("BtnSecondary")
-        btn_log.clicked.connect(lambda: _open_dir(crashlog.log_dir(), self))
-        row.addWidget(btn_log)
-        row.addStretch()
-        sec.addLayout(row)
         sec.addWidget(self._muted(
             "Обрана модель завантажується один раз і лежить поруч зі збіркою "
             "(тека models), а якщо туди не можна писати - у теці даних користувача. "
@@ -280,6 +282,7 @@ class SettingsPage(QtWidgets.QWidget):
             self, "Ярлик",
             "Ярлик додано в меню програм. Щоб іконка зʼявилась на панелі задач, "
             "перезапустіть програму.")
+        self.btn_integrate.hide()          # дія одноразова: кнопка більше не потрібна
 
     def set_update_status(self, text):
         self.update_status.setText(text)

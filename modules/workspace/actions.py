@@ -853,6 +853,7 @@ class EditTextAction(Action):
         preview.object_moved.connect(self._object_moved)
         preview.place_requested.connect(self._place_text)
         preview.shape_finished.connect(self._shape_drawn)
+        preview.view.context_action.connect(self._context_action)
         preview.page_changed.connect(self._reload_regions)
         self._shortcuts = []
         for seq, slot in (("Ctrl+Z", self.undo_last), ("Ctrl+Y", self.redo_last),
@@ -877,8 +878,10 @@ class EditTextAction(Action):
             preview.place_requested.disconnect(self._place_text)
             preview.shape_finished.disconnect(self._shape_drawn)
             preview.page_changed.disconnect(self._reload_regions)
+            preview.view.context_action.disconnect(self._context_action)
         except TypeError:
             pass
+        preview.set_context_caps([])
         preview.set_place_mode(False)
         preview.set_draw_tool(None)
         preview.set_found([], -1)
@@ -1890,6 +1893,27 @@ class EditTextAction(Action):
         sel = self.obj_map.index(selected_edit) if selected_edit in self.obj_map else -1
         self.sel_edit = selected_edit if sel >= 0 else -1
         self.preview.set_objects(rects, sel, [kind_of(self.session.edits[i]) in ("text", "erase", "markup") for i in self.obj_map])
+        self.preview.set_context_caps(self._context_caps(selected_edit if sel >= 0 else -1))
+
+    def _context_caps(self, idx):
+        """Які кнопки показувати на панелі біля вибраного об'єкта."""
+        if idx < 0 or idx >= len(self.session.edits):
+            return []
+        kind = kind_of(self.session.edits[idx])
+        if kind == "shape":
+            return ["color", "thinner", "thicker", "duplicate", "delete"]
+        return ["duplicate", "delete"]
+
+    def _context_action(self, name):
+        if name == "color":
+            self.stroke_btn.click()
+        elif name in ("thinner", "thicker"):
+            step = 1.0 if name == "thicker" else -1.0
+            self.width_spin.setValue(max(self.width_spin.minimum(), self.width_spin.value() + step))
+        elif name == "duplicate":
+            self.duplicate_selected()
+        elif name == "delete":
+            self.delete_selected()
 
     # --- пошук -----------------------------------------------------------------
     def focus_search(self):

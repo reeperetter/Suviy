@@ -318,6 +318,13 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtG
         for y in (3, 12, 21):
             p.drawRoundedRect(QtCore.QRectF(8, y, 16, 7), 1.2, 1.2)
 
+    elif icon_type == "view_thumbs":                     # смуга мініатюр і сторінка
+        p.setBrush(main_color)
+        for y in (4, 13, 22):
+            p.drawRoundedRect(QtCore.QRectF(4, y, 7, 6), 1, 1)
+        p.setBrush(QtCore.Qt.NoBrush)
+        p.drawRoundedRect(QtCore.QRectF(14, 4, 13, 24), 1.5, 1.5)
+
     elif icon_type == "view_single":                     # одна сторінка
         p.setBrush(main_color)
         p.drawRoundedRect(QtCore.QRectF(8, 3, 16, 26), 1.5, 1.5)

@@ -1461,3 +1461,47 @@ def test_editing_in_continuous_mode_keeps_scroll_and_page(qapp, tmp_path):
     assert pv.page == 2 and pv._cont()
     assert abs(pv.scroll.verticalScrollBar().value() - pos) <= 2          # прокрутка не стрибає
     assert "Hello new world" in act.work[2].get_text()
+    pv.set_continuous(False)        # налаштування зберігається - не лишаємо його іншим тестам
+
+
+def test_context_bar_for_selected_shape(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "cb.pdf")])
+    page.resize(1000, 700)
+    page.show()
+    page.action_buttons["edit"].click()
+    act = page.current
+    view = page.preview.view
+    assert view._ctx_bar is None or not view._ctx_bar.isVisible()
+    page.preview.shape_finished.emit("rect", [(0.2, 0.5), (0.5, 0.7)])
+    assert act.edits[-1]["kind"] == "shape"
+    page.preview.object_selected.emit(act.obj_map.index(len(act.edits) - 1))
+    bar = view._ctx_bar
+    assert bar is not None and bar.isVisible()
+    assert {n for n, b in bar.btns.items() if not b.isHidden()} == {"color", "thinner", "thicker", "duplicate", "delete"}
+    w0 = act.edits[-1]["width"]
+    bar.btns["thicker"].click()
+    assert act.edits[-1]["width"] == w0 + 1.0
+    n = len(act.edits)
+    bar.btns["duplicate"].click()
+    assert len(act.edits) == n + 1
+    bar = view._ctx_bar
+    bar.btns["delete"].click()
+    assert len(act.edits) == n
+
+
+def test_thumbnail_strip_navigates_pages(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "th.pdf", 6, "Hello")])
+    page.resize(1000, 700)
+    page.show()
+    pv = page.preview
+    pv.goto(0)
+    pv.set_thumbs(True)
+    assert not pv.thumbs.isHidden() and pv.thumbs.count() == 6
+    pv._fill_thumbs()
+    assert not pv.thumbs.item(0).icon().isNull()
+    pv.thumbs.setCurrentRow(3)                      # клацання по мініатюрі відкриває сторінку
+    assert pv.page == 3
+    pv.goto(5)                                      # а зміна сторінки виділяє мініатюру
+    assert pv.thumbs.currentRow() == 5
+    pv.set_thumbs(False)
+    assert pv.thumbs.isHidden()

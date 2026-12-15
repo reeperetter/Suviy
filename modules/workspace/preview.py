@@ -65,6 +65,7 @@ class _PageLabel(QtWidgets.QLabel):
     selection_cleared = QtCore.pyqtSignal()
     context_requested = QtCore.pyqtSignal(object)       # глобальна позиція для контекстного меню
     copy_requested = QtCore.pyqtSignal()
+    context_action = QtCore.pyqtSignal(str)             # дія з плаваючої панелі вибраного об'єкта
     HANDLE = 8
 
     def __init__(self, parent=None):
@@ -91,6 +92,8 @@ class _PageLabel(QtWidgets.QLabel):
         self.found = []                  # QRectF у частках: знайдені фрагменти тексту (пошук)
         self.found_cur = -1
         self.outlines = []               # чи малювати пунктирну рамку об'єкта
+        self._ctx_caps = []              # які кнопки показує панель біля вибраного об'єкта
+        self._ctx_bar = None
         self.sel_rects = []              # QRectF у частках: виділений текст
         self._sel_start = None           # точка початку виділення (частки сторінки)
         self.setMouseTracking(True)
@@ -111,6 +114,7 @@ class _PageLabel(QtWidgets.QLabel):
         self.objects, self.obj_sel, self.obj_live, self._obj_drag = list(objects), selected, None, None
         self.outlines = list(outlines) if outlines is not None else [True] * len(self.objects)
         self.update()
+        self._place_context()
 
     def set_found(self, rects, current=-1):
         self.found, self.found_cur = list(rects), current
@@ -124,6 +128,57 @@ class _PageLabel(QtWidgets.QLabel):
             p.setPen(QtGui.QPen(QtGui.QColor(230, 120, 0), 2) if cur else QtCore.Qt.NoPen)
             p.setBrush(QtGui.QColor(255, 140, 0, 120) if cur else QtGui.QColor(255, 225, 0, 110))
             p.drawRect(r)
+
+    CTX_LABELS = {"color": "Колір", "thinner": "−", "thicker": "+", "duplicate": "Дублювати", "delete": "Видалити"}
+    CTX_TIPS = {"color": "Колір лінії", "thinner": "Тонше", "thicker": "Товщі",
+                "duplicate": "Дублювати (Ctrl+D)", "delete": "Видалити (Delete)"}
+
+    def set_context(self, caps):
+        """Показує невелику панель над вибраним об'єктом із зазначеними діями (порожній список - сховати)."""
+        self._ctx_caps = list(caps)
+        self._place_context()
+
+    def _build_context(self):
+        bar = QtWidgets.QFrame(self)
+        bar.setObjectName("ContextBar")
+        bar.setStyleSheet("QFrame#ContextBar { background: #FFFFFF; border: 1px solid #B0652A; border-radius: 4px; }"
+                          "QToolButton { color: #2C2621; background: transparent; padding: 2px 8px; border: none; }"
+                          "QToolButton:hover { background: #F2E3D6; }")
+        lay = QtWidgets.QHBoxLayout(bar)
+        lay.setContentsMargins(3, 2, 3, 2)
+        lay.setSpacing(2)
+        bar.btns = {}
+        for name in ("color", "thinner", "thicker", "duplicate", "delete"):
+            b = QtWidgets.QToolButton()
+            b.setText(self.CTX_LABELS[name])
+            b.setToolTip(self.CTX_TIPS[name])
+            b.setFocusPolicy(QtCore.Qt.NoFocus)
+            b.clicked.connect(lambda _=False, n=name: self.context_action.emit(n))
+            lay.addWidget(b)
+            bar.btns[name] = b
+        return bar
+
+    def _place_context(self):
+        show = bool(self._ctx_caps) and self.pick_enabled and 0 <= self.obj_sel < len(self.objects) \
+            and self.obj_live is None and not self.inline_active() and not self._pix_rect().isEmpty()
+        if not show:
+            if self._ctx_bar is not None:
+                self._ctx_bar.hide()
+            return
+        if self._ctx_bar is None:
+            self._ctx_bar = self._build_context()
+        bar = self._ctx_bar
+        for name, b in bar.btns.items():
+            b.setVisible(name in self._ctx_caps)
+        bar.adjustSize()
+        r = self._to_px(self.objects[self.obj_sel])
+        x = int(min(max(r.left(), 2), max(self.width() - bar.width() - 2, 2)))
+        y = int(r.top() - bar.height() - 4)
+        if y < 2:
+            y = int(r.bottom() + 4)
+        bar.move(x, min(y, max(self.height() - bar.height() - 2, 2)))
+        bar.show()
+        bar.raise_()
 
     def set_selection(self, rects):
         self.sel_rects = list(rects)
@@ -352,6 +407,7 @@ class _PageLabel(QtWidgets.QLabel):
         self._inline, self._inline_frac, self._inline_color = ed, QtCore.QRectF(frac), QtGui.QColor(color)
         self._inline_floating = floating
         self._place_inline()
+        self._place_context()
         ed.show()
         ed.setFocus()
         ed.selectAll() if document.isEmpty() or document.toPlainText() == "Новий текст" else None
@@ -419,6 +475,7 @@ class _PageLabel(QtWidgets.QLabel):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._place_inline()
+        self._place_context()
 
     def mouseDoubleClickEvent(self, e):
         if e.button() == QtCore.Qt.LeftButton and self.objects and not self.draw_tool:
@@ -465,6 +522,8 @@ class _PageLabel(QtWidgets.QLabel):
                 self._obj_drag = (mode, self._to_frac(QtCore.QPointF(e.pos())), QtCore.QRectF(self.objects[idx]), idx)
                 self._press_pos, self._moved = e.pos(), 0
                 self.obj_live = None
+                if self._ctx_bar is not None:
+                    self._ctx_bar.hide()
                 self.update()
                 return
         if self._wants_pan(e) and not self._pix_rect().isEmpty():
@@ -605,6 +664,7 @@ class _PageLabel(QtWidgets.QLabel):
                 self.objects[idx] = live
                 self.object_changed.emit(idx, (live.left(), live.top(), live.right(), live.bottom()))
             self.update()
+            self._place_context()
             return
         if self._pan_last is not None and e.button() == QtCore.Qt.MiddleButton:
             self._pan_last = None
@@ -742,7 +802,29 @@ class PagePreview(QtWidgets.QWidget):
         self.scroll.verticalScrollBar().valueChanged.connect(lambda *_: self._scroll_timer.start())
         self.scroll.zoom_requested.connect(self._wheel_zoom)
         self.scroll.page_step.connect(self._page_step)
-        lay.addWidget(self.scroll, 1)
+        self.thumbs = QtWidgets.QListWidget()          # смуга мініатюр сторінок
+        self.thumbs.setViewMode(QtWidgets.QListView.ListMode)
+        self.thumbs.setIconSize(QtCore.QSize(88, 120))
+        self.thumbs.setSpacing(3)
+        self.thumbs.setFixedWidth(124)
+        self.thumbs.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.thumbs.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
+        self.thumbs.setUniformItemSizes(True)
+        self.thumbs.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.thumbs.hide()
+        self.thumbs.currentRowChanged.connect(self._thumb_clicked)
+        self.thumbs.verticalScrollBar().valueChanged.connect(lambda *_: self._thumb_timer.start())
+        self._thumb_timer = QtCore.QTimer(self)
+        self._thumb_timer.setSingleShot(True)
+        self._thumb_timer.setInterval(120)
+        self._thumb_timer.timeout.connect(self._fill_thumbs)
+        self._thumb_pm = {}                            # (сторінка, поворот) -> QPixmap
+        self._thumb_count = 0
+        body = QtWidgets.QHBoxLayout()
+        body.setSpacing(6)
+        body.addWidget(self.thumbs)
+        body.addWidget(self.scroll, 1)
+        lay.addLayout(body, 1)
 
         bar = QtWidgets.QHBoxLayout()
         bar.setSpacing(6)
@@ -768,12 +850,17 @@ class PagePreview(QtWidgets.QWidget):
                               "view_scroll")
         self.btn_mode.setCheckable(True)
         self.btn_mode.setChecked(self.continuous)
+        self.btn_thumbs = small("", "Показати або сховати смугу мініатюр сторінок", lambda: self.set_thumbs(), 44,
+                                "view_thumbs")
+        self.btn_thumbs.setCheckable(True)
+        from modules.common.settings import app_settings as _as
+        self.btn_thumbs.setChecked(str(_as().value("view/thumbs", "false")).lower() == "true")
         self.btn_prev = small("", "Попередня сторінка", lambda: self.goto(self.page - 1), 44, "chevron_left")
         self.btn_next = small("", "Наступна сторінка", lambda: self.goto(self.page + 1), 44, "chevron_right")
         self.label = QtWidgets.QLabel("")
         self.label.setAlignment(QtCore.Qt.AlignCenter)
         self.label.setMinimumWidth(90)
-        for w in (self.btn_out, self.zoom_label, self.btn_in, self.btn_fit, self.btn_100, self.btn_mode):
+        for w in (self.btn_out, self.zoom_label, self.btn_in, self.btn_fit, self.btn_100, self.btn_mode, self.btn_thumbs):
             bar.addWidget(w)
         bar.addStretch()
         for w in (self.btn_prev, self.label, self.btn_next):
@@ -793,6 +880,7 @@ class PagePreview(QtWidgets.QWidget):
         for b, name in getattr(self, "_icon_names", {}).items():
             set_icon(b, name, c)
         set_icon(self.btn_mode, "view_scroll" if self.continuous else "view_single", c)
+        set_icon(self.btn_thumbs, "view_thumbs", c)
 
     # --- інструменти поверх перегляду -----------------------------------
     def set_rotation(self, degrees):
@@ -880,6 +968,7 @@ class PagePreview(QtWidgets.QWidget):
             self._doc.close()
         self._doc, self._ext_doc = None, False
         self._rcache = {}
+        self._thumb_pm = {}
         self._view_key = None
         for sl in self._slots:
             sl.key = None
@@ -926,8 +1015,12 @@ class PagePreview(QtWidgets.QWidget):
         self.view.show_inline(QtCore.QRectF((x0 - r.x0) / w, (y0 - r.y0) / h, (x1 - x0) / w, (y1 - y0) / h),
                               f, color, document, floating)
 
+    def set_context_caps(self, caps):
+        self.view.set_context(caps)
+
     def hide_inline_editor(self):
         self.view.hide_inline()
+        self.view._place_context()
 
     def inline_editor_active(self):
         return self.view.inline_active()
@@ -1164,6 +1257,8 @@ class PagePreview(QtWidgets.QWidget):
         for b in (self.btn_in, self.btn_out, self.btn_fit, self.btn_100):
             b.setEnabled(bool(n))
         self.btn_mode.setEnabled(self._doc is not None and n > 1)
+        self.btn_thumbs.setEnabled(self._doc is not None and n > 1)
+        self._sync_thumbs()
         self.zoom_label.setText(f"{round(self.scale / self._unit() * 100)}%" if n else "")
 
     def _show_text(self, text):
@@ -1196,6 +1291,76 @@ class PagePreview(QtWidgets.QWidget):
         self._render()
         if on and self._cont():
             self._scroll_to_page(self.page)
+
+    # --- смуга мініатюр -----------------------------------------------------------
+    def set_thumbs(self, on=None):
+        on = self.btn_thumbs.isChecked() if on is None else bool(on)
+        self.btn_thumbs.setChecked(on)
+        from modules.common.settings import app_settings
+        app_settings().setValue("view/thumbs", "true" if on else "false")
+        self._sync_thumbs()
+
+    def _sync_thumbs(self):
+        """Показує смугу, коли вона увімкнена й документ має кілька сторінок; наповнює її ліниво."""
+        n = len(self._doc) if self._doc is not None else 0
+        want = self.btn_thumbs.isChecked() and n > 1
+        self.thumbs.setVisible(want)
+        if not want:
+            return
+        if self._thumb_count != n:
+            self.thumbs.blockSignals(True)
+            self.thumbs.clear()
+            for i in range(n):
+                it = QtWidgets.QListWidgetItem()
+                self.thumbs.addItem(it)
+            self.thumbs.blockSignals(False)
+            self._thumb_count = n
+        self._select_thumb()
+        self._thumb_timer.start()
+
+    def _select_thumb(self):
+        if not self.thumbs.isHidden() and 0 <= self.page < self.thumbs.count() and self.thumbs.currentRow() != self.page:
+            self.thumbs.blockSignals(True)
+            self.thumbs.setCurrentRow(self.page)
+            self.thumbs.blockSignals(False)
+            self.thumbs.scrollToItem(self.thumbs.item(self.page))
+
+    def _thumb_clicked(self, row):
+        if 0 <= row < self._page_count() and row != self.page:
+            self.goto(row)
+
+    def _fill_thumbs(self):
+        if self.thumbs.isHidden() or self._doc is None:
+            return
+        vp = self.thumbs.viewport().rect()
+        first = self.thumbs.indexAt(vp.topLeft()).row()
+        last = self.thumbs.indexAt(vp.bottomLeft() - QtCore.QPoint(0, 1)).row()
+        first = max(first, 0)
+        last = self.thumbs.count() - 1 if last < 0 else last
+        for i in range(max(first - 1, 0), min(last + 2, self.thumbs.count())):
+            key = (i, self.rotation)
+            pm = self._thumb_pm.get(key)
+            if pm is None and i < len(self._doc):
+                r = self._doc[i].rect
+                k = 112 / max(r.height, r.width, 1)
+                m = pymupdf.Matrix(k, k).prerotate(self.rotation)
+                p = self._doc[i].get_pixmap(matrix=m, alpha=False)
+                img = QtGui.QImage(p.samples, p.width, p.height, p.stride, QtGui.QImage.Format_RGB888)
+                pm = QtGui.QPixmap.fromImage(img.copy())
+                painter = QtGui.QPainter(pm)                     # номер сторінки на мініатюрі
+                painter.setPen(QtGui.QColor(60, 60, 60))
+                f = painter.font()
+                f.setPointSize(8)
+                f.setBold(True)
+                painter.setFont(f)
+                label = str(i + 1)
+                tw = painter.fontMetrics().horizontalAdvance(label) + 8
+                painter.fillRect(QtCore.QRect(pm.width() - tw, pm.height() - 16, tw, 16), QtGui.QColor(255, 255, 255, 215))
+                painter.drawText(QtCore.QRect(pm.width() - tw, pm.height() - 16, tw, 16), QtCore.Qt.AlignCenter, label)
+                painter.end()
+                self._thumb_pm[key] = pm
+            if pm is not None:
+                self.thumbs.item(i).setIcon(QtGui.QIcon(pm))
 
     def _hide_slots(self):
         for sl in self._slots:

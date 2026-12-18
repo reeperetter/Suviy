@@ -616,7 +616,6 @@ def test_compress_never_grows_and_keeps_transparency(tmp_path):
     """Стиснення не збільшує файл і зберігає SMask (прозорість)."""
     import io
 
-    import pymupdf
     from PIL import Image
 
     from modules.pdf_compressor.compressor_core import compress_pdf_file
@@ -1300,7 +1299,6 @@ def test_global_dialog_has_live_preview(qapp, tmp_path):
 
 
 def test_original_annotations_become_objects(qapp, tmp_path):
-    import pymupdf
     src = make_pdf(tmp_path / "an.pdf", 1, "Hello old world")
     d = pymupdf.open(src)
     pg = d[0]
@@ -1360,7 +1358,6 @@ def test_note_tool_places_note_on_click(qapp, tmp_path, monkeypatch):
 
 
 def test_inline_editor_on_rotated_page_is_floating(qapp, tmp_path):
-    import pymupdf
     src = _text_pdf(tmp_path / "rot.pdf")
     d = pymupdf.open(src)
     d[0].set_rotation(90)
@@ -1575,3 +1572,17 @@ def test_keyboard_navigation_between_pages(qapp, tmp_path):
     key(QtCore.Qt.Key_Home)
     assert pv.page == 0 and pv.scroll.verticalScrollBar().value() == 0
     pv.set_continuous(False)
+
+
+def test_extract_regions_does_not_copy_page_images(tmp_path):
+    from modules.workspace import ops
+    """На сканах get_text('dict') з картинками тягнув у пам'ять растр сторінки на кожну правку."""
+    from PIL import Image
+    img = tmp_path / "bg.png"
+    Image.new("L", (400, 600), 200).save(img)
+    doc = pymupdf.open()
+    page = doc.new_page(width=300, height=400)
+    page.insert_image(page.rect, filename=str(img))
+    page.insert_text((40, 60), "Hello scan", fontsize=14)
+    assert not [b for b in ops.page_text_dict(page)["blocks"] if b.get("type") == 1]
+    assert [r["text"] for r in ops.extract_regions(page)] == ["Hello scan"]

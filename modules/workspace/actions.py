@@ -3,7 +3,9 @@
 Кожна дія знає, до яких файлів вона застосовна (accepts), має власну панель
 параметрів і метод run(), що створює НОВІ файли поруч з оригіналами.
 """
+import logging
 import os
+import time
 import shutil
 import tempfile
 import threading
@@ -2263,12 +2265,14 @@ class EditTextAction(Action):
         """Заново застосовує всі правки до оригіналу й показує результат у перегляді."""
         if not self.src:
             return False
+        t0 = time.perf_counter()
         try:
             doc = pymupdf.open(self.src)
             ops.apply_text_edits(doc, self.edits)
         except Exception as e:
             self.status.setText(f"Не вдалося застосувати правку: {e}")
             return False
+        t1 = time.perf_counter()
         old = self.work
         self.work = doc
         self.sel_edit = keep_edit
@@ -2280,6 +2284,11 @@ class EditTextAction(Action):
         if old is not None:
             old.close()
         self._after_edits_changed()
+        t2 = time.perf_counter()
+        if t2 - t0 > 1.0:       # повільні перебудови видно в журналі
+            logging.getLogger("suviy").info(
+                "Редактор: правок %d, застосування %.1f с, показ %.1f с (%d стор.)",
+                len(self.edits), t1 - t0, t2 - t1, len(doc))
         return True
 
     # --- виконання -----------------------------------------------------------

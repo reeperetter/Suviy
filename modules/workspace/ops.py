@@ -114,11 +114,20 @@ def _rotate_of(direction):
     return 90 if dy < 0 else 270
 
 
+# Без TEXT_PRESERVE_IMAGES get_text("dict") не копіює в пам'ять растри сторінки: на сканах це
+# різниця між мілісекундами й секундами на кожен виклик.
+TEXT_DICT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+
+
+def page_text_dict(page):
+    return page.get_text("dict", flags=TEXT_DICT_FLAGS)
+
+
 def extract_regions(page, mode="line"):
     """Текстові області сторінки: список dict з bbox (власні координати сторінки),
     text, size, font, flags, color, rotate, origin. mode = 'line' | 'block'."""
     out = []
-    for block in page.get_text("dict").get("blocks", []):
+    for block in page_text_dict(page).get("blocks", []):
         if block.get("type") != 0:
             continue
         lines = [ln for ln in block["lines"] if "".join(s["text"] for s in ln["spans"]).strip()]
@@ -425,7 +434,7 @@ def estimate_blur(page, rect, dpi=200):
 
 
 def _text_spans(page):
-    for b in page.get_text("dict").get("blocks", []):
+    for b in page_text_dict(page).get("blocks", []):
         if b.get("type") != 0:
             continue
         for ln in b["lines"]:

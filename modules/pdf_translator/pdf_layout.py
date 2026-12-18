@@ -48,7 +48,7 @@ def find_unicode_font(user_path=None):
 def extract_lines_from_page(page):
     """Витягує рядки тексту з наявного текстового шару PDF."""
     lines = []
-    for block in page.get_text("dict").get("blocks", []):
+    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES).get("blocks", []):
         if block.get("type") != 0:
             continue
         for line in block.get("lines", []):

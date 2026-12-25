@@ -803,6 +803,9 @@ class PagePreview(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
+        self._top = QtWidgets.QVBoxLayout()          # смуга над сторінкою (пошук тощо), її наповнює дія
+        self._top.setSpacing(0)
+        lay.addLayout(self._top)
         self.view = _PageLabel("Виберіть файл у списку,\nщоб побачити його сторінки.")
         self.view.setAlignment(QtCore.Qt.AlignCenter)
         self.view.setObjectName("MutedLabel")
@@ -1105,6 +1108,16 @@ class PagePreview(QtWidgets.QWidget):
     def select_region(self, index):
         self.view.region_sel = index
         self.view.update()
+
+    def set_top_bar(self, widget):
+        """Показує віджет дії над сторінкою (None - прибрати); сам віджет лишається за дією."""
+        while self._top.count():
+            it = self._top.takeAt(0)
+            if it.widget() is not None:
+                it.widget().setParent(None)
+        if widget is not None:
+            self._top.addWidget(widget)
+            widget.show()
 
     def use_document(self, doc):
         """Показує документ, яким керує дія (наприклад, з незбереженими правками).

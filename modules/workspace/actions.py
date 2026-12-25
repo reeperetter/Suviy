@@ -810,6 +810,7 @@ class EditTextAction(Action):
     title = "Редактор PDF"
     group = "Текст"
     icon = "edit"
+    compact_files = True
     hint = ("Клацніть на текст у перегляді, виправте його праворуч і натисніть «Застосувати» - "
             "правка одразу видна. Виправлений текст можна перетягувати й змінювати йому розмір "
             "рамкою; Ctrl+Z / Ctrl+Y - скасувати й повторити. «Виконати» збереже новий PDF. "
@@ -846,6 +847,8 @@ class EditTextAction(Action):
     # --- життєвий цикл перегляду -------------------------------------------
     def attach_preview(self, preview):
         self.preview = preview
+        self._ensure_search_bar()
+        preview.set_top_bar(self.search_bar)
         preview.set_pick_mode(True)
         preview.region_picked.connect(self._picked)
         preview.object_selected.connect(self._object_selected)
@@ -887,6 +890,12 @@ class EditTextAction(Action):
         preview.set_place_mode(False)
         preview.set_draw_tool(None)
         preview.set_found([], -1)
+        preview.set_top_bar(None)
+        self.search_edit.blockSignals(True)
+        self.search_edit.clear()
+        self.search_edit.blockSignals(False)
+        self.matches, self.match_idx = [], -1
+        self.search_label.setText("")
         preview.hide_inline_editor()
         for sc in self._shortcuts:
             sc.setEnabled(False)
@@ -956,10 +965,87 @@ class EditTextAction(Action):
         self.work = doc
 
     # --- інтерфейс -----------------------------------------------------------
+    @staticmethod
+    def _caption(text, cat):
+        cap = QtWidgets.QLabel(text.upper())
+        cap.setObjectName("GroupCaption")
+        cap.setProperty("cat", cat)
+        return cap
+
+    @staticmethod
+    def _grid(buttons, cols):
+        """Кнопки рівними колонками однакової ширини."""
+        g = QtWidgets.QGridLayout()
+        g.setSpacing(6)
+        for i, b in enumerate(buttons):
+            g.addWidget(b, i // cols, i % cols)
+        for c in range(cols):
+            g.setColumnStretch(c, 1)
+        return g
+
+    @staticmethod
+    def _button(text, tip="", icon=None, name="BtnSecondary", size=16):
+        b = QtWidgets.QPushButton(text)
+        b.setObjectName(name)
+        if icon:
+            set_icon(b, icon, size=size)
+        if tip:
+            b.setToolTip(tip)
+        b.setMinimumWidth(0)
+        return b
+
+    def _ensure_search_bar(self):
+        """Смуга пошуку живе над сторінкою (її вставляє attach_preview), а не в бічній панелі."""
+        if getattr(self, "search_bar", None) is not None:
+            return
+        bar = QtWidgets.QWidget()
+        h = QtWidgets.QHBoxLayout(bar)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        self.search_edit = QtWidgets.QLineEdit()
+        self.search_edit.setPlaceholderText("Пошук у документі (Ctrl+F)")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self.search_run)
+        self.search_edit.returnPressed.connect(lambda: self.search_step(1))
+        self.search_case = QtWidgets.QPushButton("Aa")
+        self.search_case.setObjectName("BtnSecondary")
+        self.search_case.setCheckable(True)
+        self.search_case.setFixedWidth(40)
+        self.search_case.setToolTip("Враховувати регістр літер")
+        self.search_case.toggled.connect(self.search_run)
+        self.btn_find_prev = QtWidgets.QPushButton("")
+        self.btn_find_next = QtWidgets.QPushButton("")
+        for b, ic, tip, d in ((self.btn_find_prev, "arrow_up", "Попередній збіг (Shift+F3)", -1),
+                              (self.btn_find_next, "arrow_down", "Наступний збіг (F3 або Enter)", 1)):
+            b.setObjectName("BtnSecondary")
+            b.setFixedWidth(40)
+            set_icon(b, ic, size=14)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, dd=d: self.search_step(dd))
+        self.search_label = QtWidgets.QLabel("")
+        self.search_label.setObjectName("MutedLabel")
+        self.search_label.setMinimumWidth(96)
+        h.addWidget(self.search_edit, 1)
+        h.addWidget(self.search_case)
+        h.addWidget(self.btn_find_prev)
+        h.addWidget(self.btn_find_next)
+        h.addWidget(self.search_label)
+        self.search_bar = bar
+
     def build_options(self, parent):
+        self._ensure_search_bar()
         w = QtWidgets.QWidget(parent)
         lay = QtWidgets.QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        btn = self._button
+
+        # --- текст ------------------------------------------------------------
+        lay.addWidget(self._caption("Текст на сторінці", "text"))
+        self.info = QtWidgets.QLabel("Клацніть на текст у перегляді.")
+        self.info.setObjectName("MutedLabel")
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel("Що вибирати:"))
         self.mode = QtWidgets.QComboBox()
@@ -968,78 +1054,60 @@ class EditTextAction(Action):
         self.mode.currentIndexChanged.connect(lambda _=0: self._reload_regions())
         row.addWidget(self.mode, 1)
         lay.addLayout(row)
-        srow = QtWidgets.QHBoxLayout()
-        self.search_edit = QtWidgets.QLineEdit()
-        self.search_edit.setPlaceholderText("Пошук у документі (Ctrl+F)")
-        self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.textChanged.connect(self.search_run)
-        self.search_edit.returnPressed.connect(lambda: self.search_step(1))
-        self.btn_find_prev = QtWidgets.QPushButton("")
-        self.btn_find_next = QtWidgets.QPushButton("")
-        for b, ic, tip, d in ((self.btn_find_prev, "arrow_up", "Попередній збіг (Shift+F3)", -1),
-                              (self.btn_find_next, "arrow_down", "Наступний збіг (F3 або Enter)", 1)):
-            b.setObjectName("BtnSecondary")
-            b.setFixedWidth(34)
-            set_icon(b, ic, size=14)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, dd=d: self.search_step(dd))
-        self.search_label = QtWidgets.QLabel("")
-        self.search_label.setObjectName("MutedLabel")
-        srow.addWidget(self.search_edit, 1)
-        srow.addWidget(self.btn_find_prev)
-        srow.addWidget(self.btn_find_next)
-        srow.addWidget(self.search_label)
-        lay.addLayout(srow)
-        self.info = QtWidgets.QLabel("Клацніть на текст у перегляді.")
-        self.info.setObjectName("MutedLabel")
-        self.info.setWordWrap(True)
-        lay.addWidget(self.info)
         self.text_edit = QtWidgets.QPlainTextEdit()
         self.text_edit.setFixedHeight(64)
         self.text_edit.setEnabled(False)
         lay.addWidget(self.text_edit)
-        frow = QtWidgets.QHBoxLayout()
+
         self.font_combo = QtWidgets.QComboBox()
         self._fill_fonts()
         self.font_combo.activated.connect(self._font_activated)
         self.font_combo.currentIndexChanged.connect(self._refresh_inline)
         self.color = (0.0, 0.0, 0.0)
-        self.color_btn = QtWidgets.QPushButton("Колір")
-        self.color_btn.setObjectName("BtnSecondary")
-        self.color_btn.setToolTip("Колір тексту")
+        self.color_btn = btn("Колір…", "Колір тексту")
         self.color_btn.clicked.connect(self._pick_color)
         self._paint_color()
         self.size_spin = QtWidgets.QDoubleSpinBox()
         self.size_spin.setRange(4.0, 200.0)
         self.size_spin.setSingleStep(0.5)
         self.size_spin.setSuffix(" pt")
-        self.bold = QtWidgets.QCheckBox("Ж")
-        self.italic = QtWidgets.QCheckBox("К")
-        self.underline = QtWidgets.QCheckBox("П")
-        self.strike = QtWidgets.QCheckBox("З")
-        for cb in (self.bold, self.italic, self.underline, self.strike):
-            cb.toggled.connect(self._refresh_inline)
+        self.size_spin.setToolTip("Розмір шрифту")
         self.size_spin.valueChanged.connect(self._refresh_inline)
+        self.bold, self.italic = QtWidgets.QPushButton("Ж"), QtWidgets.QPushButton("К")
+        self.underline, self.strike = QtWidgets.QPushButton("П"), QtWidgets.QPushButton("З")
         for cb, tip, setup in ((self.bold, "Жирний", lambda f: f.setBold(True)),
                                (self.italic, "Курсив", lambda f: f.setItalic(True)),
                                (self.underline, "Підкреслений", lambda f: f.setUnderline(True)),
                                (self.strike, "Закреслений", lambda f: f.setStrikeOut(True))):
+            cb.setObjectName("BtnSecondary")
+            cb.setCheckable(True)
+            cb.setFixedWidth(36)
             f = cb.font()
             setup(f)
             cb.setFont(f)
             cb.setToolTip(tip)
+            cb.toggled.connect(self._refresh_inline)
         self.align = QtWidgets.QComboBox()
         for v, t in ((0, "Ліворуч"), (1, "По центру"), (2, "Праворуч")):
             self.align.addItem(t, v)
+        self.align.setToolTip("Вирівнювання тексту")
         for cb in (self.font_combo, self.align, self.mode):
             cb.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(8)
-        self.font_combo.setMinimumContentsLength(12)
+        frow = QtWidgets.QHBoxLayout()
+        frow.addWidget(self.font_combo, 1)
+        frow.addWidget(self.size_spin)
+        lay.addLayout(frow)
+        frow2 = QtWidgets.QHBoxLayout()
+        frow2.addWidget(self.color_btn)
+        for cb in (self.bold, self.italic, self.underline, self.strike):
+            frow2.addWidget(cb)
+        frow2.addWidget(self.align, 1)
+        lay.addLayout(frow2)
         for wdg in (self.font_combo, self.size_spin, self.color_btn, self.bold, self.italic,
                     self.underline, self.strike, self.align):
-            frow.addWidget(wdg)
             wdg.setEnabled(False)
-        lay.addLayout(frow)
+
         brow2 = QtWidgets.QHBoxLayout()
         brow2.addWidget(QtWidgets.QLabel("Розмиття:"))
         self.blur_spin = QtWidgets.QDoubleSpinBox()
@@ -1050,9 +1118,7 @@ class EditTextAction(Action):
         self.blur_spin.setSpecialValueText("немає")
         self.blur_spin.setToolTip("Розмиває новий текст, щоб він не вирізнявся чіткістю на тлі розмитого оригіналу. "
                                   "Текст у файлі лишається текстом (його можна шукати й виділяти).")
-        self.btn_blur_auto = QtWidgets.QPushButton("Авто")
-        self.btn_blur_auto.setObjectName("BtnSecondary")
-        self.btn_blur_auto.setToolTip("Підібрати розмиття за виглядом оригінального тексту")
+        self.btn_blur_auto = btn("Авто", "Підібрати розмиття за виглядом оригінального тексту")
         self.btn_blur_auto.clicked.connect(self._auto_blur)
         brow2.addWidget(self.blur_spin)
         brow2.addWidget(self.btn_blur_auto)
@@ -1060,97 +1126,64 @@ class EditTextAction(Action):
         lay.addLayout(brow2)
         for wdg in (self.blur_spin, self.btn_blur_auto):
             wdg.setEnabled(False)
-        self.btn_new = QtWidgets.QPushButton("Додати текст")
-        self.btn_new.setObjectName("BtnSecondary")
+
+        self.btn_apply = btn("Застосувати", "Внести зміни в текст на сторінці (Enter на сторінці)", "check", "BtnPrimary")
+        self.btn_apply.setEnabled(False)
+        self.btn_apply.clicked.connect(self.apply_edit)
+        self.btn_new = btn("Додати текст", "Клацніть на сторінці, де має бути новий текст", "add_file")
         self.btn_new.setCheckable(True)
-        set_icon(self.btn_new, "add_file", "#3A6EA5")
-        self.btn_new.setToolTip("Клацніть на сторінці, де має бути новий текст")
         self.btn_new.toggled.connect(self._toggle_place)
-        lay.addWidget(self.btn_new)
+        self.btn_delete = btn("Видалити", "Прибрати вибраний текст зі сторінки (Delete)", "trash", "BtnDanger")
+        self.btn_delete.clicked.connect(self.delete_selected)
+        lay.addLayout(self._grid([self.btn_apply, self.btn_new, self.btn_delete], 3))
+
+        # --- малювання ---------------------------------------------------------
+        lay.addSpacing(4)
+        lay.addWidget(self._caption("Малювання", "format"))
         self._build_draw_tools(lay)
-        irow = QtWidgets.QHBoxLayout()
-        self.btn_image = QtWidgets.QPushButton("Зображення…")
-        self.btn_image.setObjectName("BtnSecondary")
-        set_icon(self.btn_image, "ed_image")
-        self.btn_image.setToolTip("Вставити картинку на поточну сторінку")
+
+        # --- вставити ----------------------------------------------------------
+        lay.addSpacing(4)
+        lay.addWidget(self._caption("Вставлення", "pages"))
+        self.btn_image = btn("Зображення…", "Вставити картинку на поточну сторінку", "ed_image")
         self.btn_image.clicked.connect(self.insert_image)
-        self.btn_sign = QtWidgets.QPushButton("Підпис…")
-        self.btn_sign.setObjectName("BtnSecondary")
-        set_icon(self.btn_sign, "ed_signature")
-        self.btn_sign.setToolTip("Вставити підпис із фото чи скану: світле тло стане прозорим")
+        self.btn_sign = btn("Підпис…", "Вставити підпис із фото чи скану: світле тло стане прозорим", "ed_signature")
         self.btn_sign.clicked.connect(self.insert_signature)
-        irow.addWidget(self.btn_image)
-        irow.addWidget(self.btn_sign)
-        lay.addLayout(irow)
-        drow = QtWidgets.QHBoxLayout()
-        self.btn_wm = QtWidgets.QPushButton("Водяний знак…")
-        self.btn_wm.setObjectName("BtnSecondary")
-        set_icon(self.btn_wm, "ed_watermark")
-        self.btn_wm.setToolTip("Діагональний напівпрозорий напис на всіх сторінках")
+        self.btn_wm = btn("Водяний знак…", "Діагональний напівпрозорий напис на всіх сторінках", "ed_watermark")
         self.btn_wm.clicked.connect(lambda: self.edit_global("watermark"))
-        self.btn_num = QtWidgets.QPushButton("Нумерація…")
-        self.btn_num.setObjectName("BtnSecondary")
-        set_icon(self.btn_num, "ed_pagenum")
-        self.btn_num.setToolTip("Номери сторінок: позиція, формат, початковий номер")
+        self.btn_num = btn("Нумерація…", "Номери сторінок: позиція, формат, початковий номер", "ed_pagenum")
         self.btn_num.clicked.connect(lambda: self.edit_global("pagenum"))
-        drow.addWidget(self.btn_wm)
-        drow.addWidget(self.btn_num)
-        lay.addLayout(drow)
-        crow = QtWidgets.QHBoxLayout()
+        lay.addLayout(self._grid([self.btn_image, self.btn_sign, self.btn_wm, self.btn_num], 2))
+
+        # --- правки ------------------------------------------------------------
+        lay.addSpacing(4)
+        lay.addWidget(self._caption("Буфер і скасування", "output"))
         self.clip_buttons = {}
+        clip = []
         for key, label, tip, slot in (
                 ("copy", "Копіювати", "Ctrl+C", self.copy_selected),
                 ("cut", "Вирізати", "Ctrl+X", self.cut_selected),
                 ("paste", "Вставити", "Ctrl+V - об'єкт, картинку чи текст із буфера", self.paste_clipboard),
                 ("dup", "Дублювати", "Ctrl+D", self.duplicate_selected)):
-            b = QtWidgets.QPushButton(label)
-            b.setObjectName("BtnSecondary")
-            set_icon(b, "ed_" + {"dup": "duplicate"}.get(key, key), size=16)
-            b.setToolTip(tip)
+            b = btn(label, tip, "ed_" + {"dup": "duplicate"}.get(key, key))
             b.clicked.connect(slot)
-            crow.addWidget(b)
+            clip.append(b)
             self.clip_buttons[key] = b
-        lay.addLayout(crow)
-        brow = QtWidgets.QHBoxLayout()
-        self.btn_apply = QtWidgets.QPushButton("Застосувати")
-        self.btn_apply.setObjectName("BtnPrimary")
-        set_icon(self.btn_apply, "check")
-        self.btn_apply.setEnabled(False)
-        self.btn_apply.clicked.connect(self.apply_edit)
-        self.btn_delete = QtWidgets.QPushButton("Видалити текст")
-        self.btn_delete.setObjectName("BtnDanger")
-        set_icon(self.btn_delete, "trash")
-        self.btn_delete.setToolTip("Прибрати вибраний текст зі сторінки (Delete)")
-        self.btn_delete.clicked.connect(self.delete_selected)
-        self.btn_undo = QtWidgets.QPushButton("Скасувати")
-        self.btn_undo.setObjectName("BtnSecondary")
-        set_icon(self.btn_undo, "undo")
-        self.btn_undo.setToolTip("Скасувати останню дію (Ctrl+Z)")
+        lay.addLayout(self._grid(clip, 4))
+        self.btn_undo = btn("Скасувати", "Скасувати останню дію (Ctrl+Z)", "undo")
         self.btn_undo.clicked.connect(self.undo_last)
-        self.btn_redo = QtWidgets.QPushButton("Повторити")
-        self.btn_redo.setObjectName("BtnSecondary")
-        set_icon(self.btn_redo, "redo")
-        self.btn_redo.setToolTip("Повторити скасовану дію (Ctrl+Y)")
+        self.btn_redo = btn("Повторити", "Повторити скасовану дію (Ctrl+Y)", "redo")
         self.btn_redo.clicked.connect(self.redo_last)
-        self.btn_revert = QtWidgets.QPushButton("Повернути оригінал")
-        self.btn_revert.setObjectName("BtnSecondary")
-        set_icon(self.btn_revert, "ed_revert")
-        self.btn_revert.setToolTip("Прибрати правку вибраного об'єкта: на сторінці знову старий текст")
+        self.btn_revert = btn("Повернути оригінал", "Прибрати правку вибраного об'єкта: на сторінці знову старий текст",
+                              "ed_revert")
         self.btn_revert.clicked.connect(self.revert_selected)
-        self.btn_reset = QtWidgets.QPushButton("Скинути все")
-        self.btn_reset.setObjectName("BtnDanger")
-        set_icon(self.btn_reset, "clear")
+        self.btn_reset = btn("Скинути все", "Прибрати всі правки документа", "clear", "BtnDanger")
         self.btn_reset.clicked.connect(self.reset_edits)
-        for b in (self.btn_apply, self.btn_delete):
-            brow.addWidget(b)
-        lay.addLayout(brow)
-        brow2 = QtWidgets.QHBoxLayout()
-        for b in (self.btn_undo, self.btn_redo, self.btn_revert, self.btn_reset):
-            brow2.addWidget(b)
-        lay.addLayout(brow2)
+        lay.addLayout(self._grid([self.btn_undo, self.btn_redo, self.btn_revert, self.btn_reset], 2))
         self.status = QtWidgets.QLabel("")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
+        lay.addStretch(1)                # зайве місце не розтягує підписи
         self._after_edits_changed()
         return w
 
@@ -1303,6 +1336,9 @@ class EditTextAction(Action):
         self.fill = (0.8, 0.9, 1.0)
         self._tool_style = {}
         grid = QtWidgets.QGridLayout()
+        grid.setSpacing(6)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
         self.tool_group = QtWidgets.QButtonGroup(lay.parentWidget())
         self.tool_buttons = {}
         for i, (key, label) in enumerate(self.TOOLS):
@@ -1320,11 +1356,10 @@ class EditTextAction(Action):
             self.tool_group.addButton(b)
             self.tool_buttons[key] = b
             b.clicked.connect(lambda _=False, k=key: self._set_tool(k))
-            grid.addWidget(b, i // 4, i % 4)
+            grid.addWidget(b, i // 3, i % 3)
         self.tool_buttons["select"].setChecked(True)
         lay.addLayout(grid)
-        prow = QtWidgets.QHBoxLayout()
-        self.stroke_btn = QtWidgets.QPushButton("Лінія")
+        self.stroke_btn = QtWidgets.QPushButton("Колір…")
         self.stroke_btn.setObjectName("BtnSecondary")
         self.stroke_btn.setToolTip("Колір лінії")
         self.stroke_btn.clicked.connect(lambda: self._pick_shape_color("stroke"))
@@ -1336,14 +1371,23 @@ class EditTextAction(Action):
         self.width_spin.setToolTip("Товщина лінії")
         self.width_spin.valueChanged.connect(self._style_changed)
         self.fill_check = QtWidgets.QCheckBox("Заливка")
+        self.fill_check.setToolTip("Зафарбувати прямокутник і еліпс")
         self.fill_check.toggled.connect(self._style_changed)
-        self.fill_btn = QtWidgets.QPushButton("Заливка")
+        self.fill_btn = QtWidgets.QPushButton("Колір…")
         self.fill_btn.setObjectName("BtnSecondary")
         self.fill_btn.setToolTip("Колір заливки (прямокутник, еліпс)")
         self.fill_btn.clicked.connect(lambda: self._pick_shape_color("fill"))
-        for w in (QtWidgets.QLabel("Лінія:"), self.stroke_btn, self.width_spin, self.fill_check, self.fill_btn):
-            prow.addWidget(w)
-        lay.addLayout(prow)
+        style = QtWidgets.QGridLayout()
+        style.setSpacing(6)
+        style.addWidget(QtWidgets.QLabel("Лінія"), 0, 0)
+        style.addWidget(self.stroke_btn, 0, 1)
+        style.addWidget(self.width_spin, 0, 2)
+        style.addWidget(self.fill_check, 1, 0)
+        style.addWidget(self.fill_btn, 1, 1)
+        style.setColumnStretch(1, 1)
+        style.setColumnStretch(2, 1)
+        style.setColumnMinimumWidth(0, 64)
+        lay.addLayout(style)
         self._paint_swatch(self.stroke_btn, self.stroke)
         self._paint_swatch(self.fill_btn, self.fill)
 
@@ -1929,12 +1973,16 @@ class EditTextAction(Action):
         self.matches = []
         if q and self.work is not None:
             for pno, page in enumerate(self.work):
-                self.matches.extend((pno, r) for r in ops.search_page(page, q))
+                self.matches.extend((pno, r) for r in ops.search_page(page, q, self.search_case.isChecked()))
                 if len(self.matches) > 5000:
                     break
         cur = self._page_no()
         self.match_idx = next((i for i, (p, _r) in enumerate(self.matches) if p >= cur), 0) if self.matches else -1
         self._search_show(goto=bool(self.matches))
+
+    def _has_text(self):
+        """Чи є в документі хоч якийсь текстовий шар (скан без OCR шукати нічим)."""
+        return self.work is not None and any(p.get_text("text").strip() for p in self.work)
 
     def search_step(self, d):
         if not self.search_edit.text():
@@ -1950,7 +1998,15 @@ class EditTextAction(Action):
     def _search_show(self, goto=False):
         n = len(self.matches)
         q = self.search_edit.text()
-        self.search_label.setText("" if not q else (f"{self.match_idx + 1} / {n}" if n else "немає"))
+        if not q:
+            label = ""
+        elif n:
+            label = f"{self.match_idx + 1} / {n}"
+        else:
+            label = "немає" if self._has_text() else "немає тексту (OCR)"
+        self.search_label.setText(label)
+        self.search_label.setToolTip("У документі немає текстового шару: розпізнайте його дією «Розпізнати текст»"
+                                     if label.startswith("немає тексту") else "")
         if goto and 0 <= self.match_idx < n and self.preview is not None:
             pno = self.matches[self.match_idx][0]
             if pno != self._page_no():

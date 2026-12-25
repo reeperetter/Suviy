@@ -162,6 +162,8 @@ class WorkspacePage(QtWidgets.QWidget):
         left.setMinimumWidth(540)
         files_w = QtWidgets.QWidget()
         files_w.setMinimumHeight(300)
+        self._files_w = files_w
+        self._saved_split = None
         ll = QtWidgets.QVBoxLayout(files_w)
         ll.setContentsMargins(0, 0, 8, 0)
         row = QtWidgets.QHBoxLayout()
@@ -454,6 +456,7 @@ class WorkspacePage(QtWidgets.QWidget):
         if self.current is not None:
             self.current.detach_preview(self.preview)
         self.current = action
+        self._compact_files(bool(action is not None and getattr(action, "compact_files", False)))
         if action is not None:
             action.attach_preview(self.preview)
         if action is None:
@@ -472,6 +475,19 @@ class WorkspacePage(QtWidgets.QWidget):
             if hasattr(action, "refresh"):
                 action.refresh(self._target_files())
         self.btn_run.setEnabled(action is not None and not self._running)
+
+    def _compact_files(self, on):
+        """Дії з великою панеллю (редактор) стискають список файлів, щоб було видно всі елементи керування."""
+        left = self._left_split
+        if on and self._saved_split is None:
+            self._saved_split = left.sizes()
+            self._files_w.setMinimumHeight(150)
+            total = sum(left.sizes())
+            left.setSizes([150, max(total - 150, 200)])
+        elif not on and self._saved_split is not None:
+            self._files_w.setMinimumHeight(300)
+            left.setSizes(self._saved_split)
+            self._saved_split = None
 
     def select_action_index(self, index):
         """Вибір дії за номером (швидкі клавіші Ctrl+1…8)."""

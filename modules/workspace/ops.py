@@ -128,10 +128,11 @@ def _fold(text):
     return "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
 
 
-def search_page(page, query):
+def search_page(page, query, case=False):
     """Пошук тексту на сторінці без урахування регістру (і для кирилиці: page.search_for у MuPDF
     ігнорує регістр лише для латиниці). Збіг у кількох словах і рядках дає по прямокутнику на рядок."""
-    q = _fold(" ".join(query.split()))
+    q = " ".join(query.split())
+    q = q if case else _fold(q)
     if not q:
         return []
     blocks = {}
@@ -154,7 +155,7 @@ def search_page(page, query):
                     r = pymupdf.Rect(x0 + (x1 - x0) * i / n, y0, x0 + (x1 - x0) * (i + 1) / n, y1)
                 text.append(ch)
                 chars.append((w[6], r))
-        hay = _fold("".join(text))
+        hay = "".join(text) if case else _fold("".join(text))
         pos = hay.find(q)
         while pos >= 0:
             per_line = {}

@@ -1602,3 +1602,52 @@ def test_search_page_ignores_case_for_cyrillic():
     assert ops.search_page(page, "відсутнє") == []
     r = ops.search_page(page, "оборони")[0]
     assert 50 < r.x0 < r.x1 and abs(r.y1 - 80) < 6
+
+
+def test_search_bar_is_above_page_with_case_toggle(qapp, tmp_path):
+    """Пошук - окрема смуга над сторінкою, а не рядок у бічній панелі; є перемикач регістру."""
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "s.pdf")])
+    page.action_buttons["edit"].click()
+    act = page.current
+    assert act.search_bar.parentWidget() is page.preview
+    assert not page.preview.isAncestorOf(act.text_edit)
+    act.search_edit.setText("HELLO")
+    assert len(act.matches) == 1 and act.search_label.text() == "1 / 1"
+    act.search_case.setChecked(True)
+    assert act.matches == [] and act.search_label.text() == "немає"
+    act.search_edit.setText("Hello")
+    assert len(act.matches) == 1
+    # після виходу з дії смуга пошуку зникає зі сторінки й очищається
+    page.action_buttons["compress"].click()
+    assert act.search_bar.parentWidget() is None and act.search_edit.text() == ""
+
+
+def test_search_on_scan_without_text_hints_ocr(qapp, tmp_path):
+    from PIL import Image
+    img = tmp_path / "bg.png"
+    Image.new("L", (200, 300), 220).save(img)
+    d = pymupdf.open()
+    d.new_page(width=200, height=300).insert_image(pymupdf.Rect(0, 0, 200, 300), filename=str(img))
+    path = tmp_path / "scan.pdf"
+    d.save(str(path))
+    page = _page_with_convert(qapp, tmp_path, [str(path)])
+    page.action_buttons["edit"].click()
+    act = page.current
+    act.search_edit.setText("щось")
+    assert "OCR" in act.search_label.text()
+
+
+def test_editor_panel_has_consistent_layout(qapp, tmp_path):
+    """Блок «Лінія/Заливка» без дублювання підписів; Ж/К/П/З - кнопки-перемикачі; список файлів стиснуто."""
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "l.pdf")])
+    sizes_before = page._left_split.sizes()
+    page.action_buttons["edit"].click()
+    act = page.current
+    assert act.stroke_btn.text() == act.fill_btn.text() == "Колір…"
+    assert act.fill_check.text() == "Заливка"
+    for b in (act.bold, act.italic, act.underline, act.strike):
+        assert b.isCheckable()
+    assert page._files_w.minimumHeight() < 300
+    page.action_buttons["compress"].click()
+    assert page._files_w.minimumHeight() == 300 and page._saved_split is None
+    assert sizes_before

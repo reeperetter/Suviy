@@ -123,6 +123,49 @@ def page_text_dict(page):
     return page.get_text("dict", flags=TEXT_DICT_FLAGS)
 
 
+def _fold(text):
+    """Нижній регістр посимвольно (довжина рядка не змінюється, на відміну від casefold)."""
+    return "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
+
+
+def search_page(page, query):
+    """Пошук тексту на сторінці без урахування регістру (і для кирилиці: page.search_for у MuPDF
+    ігнорує регістр лише для латиниці). Збіг у кількох словах і рядках дає по прямокутнику на рядок."""
+    q = _fold(" ".join(query.split()))
+    if not q:
+        return []
+    blocks = {}
+    for w in page.get_text("words"):
+        blocks.setdefault(w[5], []).append(w)
+    found = []
+    for words in blocks.values():
+        chars, text = [], []
+        for w in sorted(words, key=lambda w: (w[6], w[7])):
+            if text:
+                text.append(" ")
+                chars.append(None)
+            n = max(len(w[4]), 1)
+            x0, y0, x1, y1 = w[:4]
+            vertical = (y1 - y0) > 1.5 * (x1 - x0) and n > 1
+            for i, ch in enumerate(w[4]):
+                if vertical:
+                    r = pymupdf.Rect(x0, y0 + (y1 - y0) * i / n, x1, y0 + (y1 - y0) * (i + 1) / n)
+                else:
+                    r = pymupdf.Rect(x0 + (x1 - x0) * i / n, y0, x0 + (x1 - x0) * (i + 1) / n, y1)
+                text.append(ch)
+                chars.append((w[6], r))
+        hay = _fold("".join(text))
+        pos = hay.find(q)
+        while pos >= 0:
+            per_line = {}
+            for c in chars[pos:pos + len(q)]:
+                if c is not None:
+                    per_line[c[0]] = (per_line[c[0]] | c[1]) if c[0] in per_line else pymupdf.Rect(c[1])
+            found.extend(per_line.values())
+            pos = hay.find(q, pos + len(q))
+    return found
+
+
 def extract_regions(page, mode="line"):
     """Текстові області сторінки: список dict з bbox (власні координати сторінки),
     text, size, font, flags, color, rotate, origin. mode = 'line' | 'block'."""

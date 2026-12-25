@@ -1929,7 +1929,7 @@ class EditTextAction(Action):
         self.matches = []
         if q and self.work is not None:
             for pno, page in enumerate(self.work):
-                self.matches.extend((pno, r) for r in page.search_for(q))
+                self.matches.extend((pno, r) for r in ops.search_page(page, q))
                 if len(self.matches) > 5000:
                     break
         cur = self._page_no()

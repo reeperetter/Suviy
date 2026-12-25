@@ -1586,3 +1586,19 @@ def test_extract_regions_does_not_copy_page_images(tmp_path):
     page.insert_text((40, 60), "Hello scan", fontsize=14)
     assert not [b for b in ops.page_text_dict(page)["blocks"] if b.get("type") == 1]
     assert [r["text"] for r in ops.extract_regions(page)] == ["Hello scan"]
+
+
+def test_search_page_ignores_case_for_cyrillic():
+    from modules.workspace import ops
+    doc = pymupdf.open()
+    page = doc.new_page()
+    font = ops.font_kwargs("sans", False, False, "Міністерство")
+    page.insert_text((50, 80), "Міністерство оборони України", fontsize=12, **font)
+    page.insert_text((50, 120), "Військово-обліковий документ", fontsize=12, **font)
+    for q in ("міністерство", "МІНІСТЕРСТВО", "Оборони", "україни"):
+        assert len(ops.search_page(page, q)) == 1, q
+    assert len(ops.search_page(page, "обліковий   ДОКУМЕНТ")) == 1
+    assert ops.search_page(page, "   ") == []
+    assert ops.search_page(page, "відсутнє") == []
+    r = ops.search_page(page, "оборони")[0]
+    assert 50 < r.x0 < r.x1 and abs(r.y1 - 80) < 6

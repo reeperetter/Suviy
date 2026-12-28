@@ -152,7 +152,7 @@ class WorkspacePage(QtWidgets.QWidget):
     RIBBON = (
         ("Файл", (("Файли", ("@add", "@folder", "@scan", "@files")), ("Вивід", ("print",)))),
         ("Перегляд", (("Масштаб", ("@zoom_out", "@zoom_in", "@fit", "@100")),
-                      ("Сторінки", ("@continuous", "@thumbs")))),
+                      ("Сторінки", ("@prev", "@next", "@continuous", "@thumbs")))),
         ("Редагування", (("Документ", ("edit",)), ("Текст і зображення", ("ocr", "translate")))),
         ("Сторінки", (("Сторінки", ("merge", "split", "rotate")), ("Вигляд", ("crop",)))),
         ("Інструменти", (("Файл", ("compress", "convert")),)),
@@ -166,11 +166,11 @@ class WorkspacePage(QtWidgets.QWidget):
         b.setToolButtonStyle(QtCore.Qt.ToolButtonTextUnderIcon)
         b.setCheckable(checkable)
         b.setAutoRaise(True)
-        b.setFixedHeight(68)
+        b.setFixedHeight(56)
         b.setMinimumWidth(max(76, b.fontMetrics().horizontalAdvance(text) + 26))
         if icon:
             b.setIcon(action_icon(icon, cat))
-            b.setIconSize(QtCore.QSize(28, 28))
+            b.setIconSize(QtCore.QSize(22, 22))
         if tip:
             b.setToolTip(tip)
         if slot is not None:
@@ -190,7 +190,7 @@ class WorkspacePage(QtWidgets.QWidget):
         self.ribbon_group.setExclusive(True)
         self.ribbon_tabs = []
         self.ribbon_stack = QtWidgets.QStackedWidget()
-        self.ribbon_stack.setFixedHeight(100)
+        self.ribbon_stack.setFixedHeight(72)
         pv = self.preview
         special = {
             "@add": ("Додати файли", "add_file", "pages", self.add_files_dialog, False, "Додати файли (Ctrl+O)"),
@@ -201,6 +201,8 @@ class WorkspacePage(QtWidgets.QWidget):
             "@zoom_in": ("Збільшити", "zoom_in", "format", lambda: pv.btn_in.click(), False, "Збільшити масштаб"),
             "@fit": ("По вікну", "fit", "format", lambda: pv.btn_fit.click(), False, "Показати сторінку цілком"),
             "@100": ("100%", "zoom_in", "format", lambda: pv.btn_100.click(), False, "Справжній розмір"),
+            "@prev": ("Попередня", "chevron_left", "pages", lambda: pv.btn_prev.click(), False, "Попередня сторінка"),
+            "@next": ("Наступна", "chevron_right", "pages", lambda: pv.btn_next.click(), False, "Наступна сторінка"),
             "@continuous": ("Усі підряд", "view_scroll", "pages", lambda: pv.btn_mode.click(), False,
                             "Перемкнути: одна сторінка чи всі підряд"),
             "@thumbs": ("Мініатюри", "view_thumbs", "pages", lambda: pv.btn_thumbs.click(), False,
@@ -224,7 +226,7 @@ class WorkspacePage(QtWidgets.QWidget):
             tabs.addWidget(tab)
             page = QtWidgets.QWidget()
             row = QtWidgets.QHBoxLayout(page)
-            row.setContentsMargins(0, 4, 0, 0)
+            row.setContentsMargins(0, 2, 0, 0)
             row.setSpacing(6)
             for gi, (gname, items) in enumerate(groups):
                 if gi:
@@ -275,7 +277,7 @@ class WorkspacePage(QtWidgets.QWidget):
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
-        scroll.setFixedHeight(114)
+        scroll.setFixedHeight(92)
         self.ribbon_scroll = scroll
         col.addWidget(scroll)
         return ribbon
@@ -335,7 +337,8 @@ class WorkspacePage(QtWidgets.QWidget):
         ll.setContentsMargins(0, 0, 6, 0)
         self.list = _FileList()
         self.list.files_dropped.connect(self.add_paths)
-        self.list.itemSelectionChanged.connect(self._selection_changed)
+        self._auto_sel = False
+        self.list.itemSelectionChanged.connect(self._user_selection_changed)
         ll.addWidget(self.list, 1)
         tools = QtWidgets.QHBoxLayout()
         for text, slot, name, icon, tip in (("", lambda: self._move(-1), "BtnSecondary", "arrow_up", "Вгору"),
@@ -357,8 +360,7 @@ class WorkspacePage(QtWidgets.QWidget):
         btn_files = self.ribbon_special["@files"]
         btn_files.setChecked(True)
         btn_files.toggled.connect(files_w.setVisible)
-        self._files_manual = False
-        btn_files.clicked.connect(lambda _=False: setattr(self, "_files_manual", True))
+
 
         # --- по центру: перегляд (як в Acrobat Reader - головна частина вікна)
         split.addWidget(self.preview)
@@ -441,6 +443,10 @@ class WorkspacePage(QtWidgets.QWidget):
         self.status = QtWidgets.QLabel("")
         self.status.setWordWrap(False)
         sl.addWidget(self.status, 1)
+        self.page_info = QtWidgets.QLabel("")
+        self.page_info.setObjectName("MutedLabel")
+        self.preview.nav_info.connect(self.page_info.setText)
+        sl.addWidget(self.page_info)
         self.progress = QtWidgets.QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setMaximumHeight(8)
@@ -519,8 +525,14 @@ class WorkspacePage(QtWidgets.QWidget):
                 item.setSelected(True)
         self.list.blockSignals(False)
         n = len(self.model.files)
-        if not self._files_manual:
-            self.ribbon_special["@files"].setChecked(n != 1)     # один файл - перегляд на всю ширину
+        # єдиний файл вибирається сам (його одразу видно); коли файлів побільшає, самовибір знімається,
+        # щоб «Об'єднати» тощо діяли на всі файли, як і раніше
+        if n == 1 and not self._selected_rows():
+            self.list.item(0).setSelected(True)
+            self._auto_sel = True
+        elif n != 1 and self._auto_sel:
+            self.list.clearSelection()
+            self._auto_sel = False
         self.summary.setText(f"Файлів: {n} · {human_size(total)}" if n else
                              "Перетягніть файли сюди, додайте кнопкою або скануйте.")
         self._selection_changed()
@@ -545,9 +557,14 @@ class WorkspacePage(QtWidgets.QWidget):
         rows = self._selected_rows()
         return [self.model.files[r] for r in rows] if rows else list(self.model.files)
 
+    def _user_selection_changed(self):
+        self._auto_sel = False
+        self._selection_changed()
+
     def _selection_changed(self):
         rows = self._selected_rows()
-        self.preview.show_file(self.model.files[rows[-1]] if rows else None)
+        files = self.model.files
+        self.preview.show_file(files[rows[-1]] if rows else (files[0] if files else None))
         self._update_actions()
 
     def _move(self, delta):

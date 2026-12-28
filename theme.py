@@ -351,8 +351,9 @@ def build_stylesheet():
         color: {COLORS['text_strong']};
         border: 1px solid transparent;
         border-radius: 6px;
-        padding: 4px 6px;
+        padding: 2px 6px;
         font-weight: 600;
+        font-size: 12px;
     }}
     QToolButton#RibbonBtn:hover {{
         background-color: {COLORS['input_bg']};
@@ -383,7 +384,9 @@ def build_stylesheet():
         font-weight: 600;
         font-size: 12px;
         text-align: left;
-        min-height: 20px;
+        min-height: 16px;
+        padding-top: 1px;
+        padding-bottom: 1px;
     }}
     QPushButton#RibbonSmall:hover {{ background-color: {COLORS['input_bg']}; border-color: {COLORS['border_hover']}; }}
     QPushButton#RibbonSmall:disabled {{ color: {COLORS['text_faint']}; }}

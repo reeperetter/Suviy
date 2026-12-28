@@ -1356,7 +1356,8 @@ class EditTextAction(Action):
         self._tool_style = {}
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(6)
-        for c in range(3):
+        cols = 5 if getattr(self, "ribbon", None) is not None else 3      # у стрічці - 2 рядки, у панелі - 3
+        for c in range(cols):
             grid.setColumnStretch(c, 1)
         self.tool_group = QtWidgets.QButtonGroup(lay.parentWidget())
         self.tool_buttons = {}
@@ -1379,7 +1380,7 @@ class EditTextAction(Action):
             self.tool_group.addButton(b)
             self.tool_buttons[key] = b
             b.clicked.connect(lambda _=False, k=key: self._set_tool(k))
-            grid.addWidget(b, i // 3, i % 3)
+            grid.addWidget(b, i // cols, i % cols)
         self.tool_buttons["select"].setChecked(True)
         self._place(lay, "Малювання", "format", grid)
         if getattr(self, "ribbon", None) is not None:

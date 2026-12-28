@@ -1665,3 +1665,16 @@ def test_ribbon_tabs_and_view_buttons(qapp, tmp_path):
     assert page.preview._cont() != mode_before
     page.ribbon_special["@files"].setChecked(False)
     assert not page._files_w.isVisibleTo(page)
+
+
+def test_single_file_is_selected_and_shown_and_bottom_bar_hidden(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "a.pdf")])
+    assert page._selected_rows() == [0] and page.preview._doc is not None
+    assert page._files_w.isVisibleTo(page)                 # ліва панель не зникає
+    assert not page.preview.bar_widget.isVisibleTo(page)   # нижній рядок масштабу прибрано
+    page.add_paths([_text_pdf(tmp_path / "b.pdf")])
+    assert page._selected_rows() == []                     # самовибір знято: дії діють на всі файли
+    assert page.preview._doc is not None
+    page._select_rows([0])
+    page.add_paths([_text_pdf(tmp_path / "c.pdf")])
+    assert page._selected_rows() == [0]                    # ручний вибір користувача лишається

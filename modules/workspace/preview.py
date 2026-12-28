@@ -769,6 +769,7 @@ class _Scroll(QtWidgets.QScrollArea):
 
 class PagePreview(QtWidgets.QWidget):
     page_changed = QtCore.pyqtSignal(int)
+    nav_info = QtCore.pyqtSignal(str)            # «123% · Стор. 1 / 5» для рядка стану
     region_picked = QtCore.pyqtSignal(int)
     object_selected = QtCore.pyqtSignal(int)
     object_activated = QtCore.pyqtSignal(int)    # подвійний клік на об'єкті-правці
@@ -908,7 +909,11 @@ class PagePreview(QtWidgets.QWidget):
         bar.addStretch()
         for w in (self.btn_prev, self.label, self.btn_next):
             bar.addWidget(w)
-        lay.addLayout(bar)
+        # нижня панель масштабу не показується: усе те саме є на вкладці «Перегляд» стрічки
+        self.bar_widget = QtWidgets.QWidget()
+        self.bar_widget.setLayout(bar)
+        self.bar_widget.setVisible(False)
+        lay.addWidget(self.bar_widget)
         self._icon_names = {self.btn_out: "zoom_out", self.btn_in: "zoom_in", self.btn_fit: "fit",
                             self.btn_100: "actual", self.btn_prev: "chevron_left", self.btn_next: "chevron_right"}
         self._recolor_icons()
@@ -1398,6 +1403,7 @@ class PagePreview(QtWidgets.QWidget):
         self.btn_thumbs.setEnabled(self._doc is not None and n > 1)
         self._sync_thumbs()
         self.zoom_label.setText(f"{round(self.scale / self._unit() * 100)}%" if n else "")
+        self.nav_info.emit(f"{self.zoom_label.text()} · {self.label.text()}" if n else "")
 
     def _show_text(self, text):
         self._hide_slots()

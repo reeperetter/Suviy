@@ -151,6 +151,7 @@ class WorkspacePage(QtWidgets.QWidget):
         self._bridge.progress.connect(self._on_progress)
         self._bridge.done.connect(self._on_done)
         self._thumbs = {}
+        self.setAcceptDrops(True)
         self._build()
         for seq, slot in (("Ctrl+F", lambda: self.preview.show_search()),
                           ("F3", lambda: self.preview.search_step(1)),
@@ -226,7 +227,7 @@ class WorkspacePage(QtWidgets.QWidget):
             "@add": ("Додати файли", "add_file", "pages", self.add_files_dialog, False, "Додати файли (Ctrl+O)"),
             "@folder": ("Додати теку", "folder", "pages", self.add_folder_dialog, False, ""),
             "@scan": ("Сканувати", "scan", "pages", self.open_scan, False, "Сканувати зі сканера"),
-            "@files": ("Список файлів", "merge", "format", None, True, "Показати або сховати список файлів"),
+            "@files": ("Усі файли", "merge", "format", None, True, "Вікно зі списком файлів: порядок, вибір кількох, видалення"),
             "@search": ("Пошук", "search", "format", lambda: pv.show_search(), False, "Знайти в документі (Ctrl+F)"),
             "@zoom_out": ("Зменшити", "zoom_out", "format", lambda: pv.btn_out.click(), False, "Зменшити масштаб"),
             "@zoom_in": ("Збільшити", "zoom_in", "format", lambda: pv.btn_in.click(), False, "Збільшити масштаб"),
@@ -363,13 +364,14 @@ class WorkspacePage(QtWidgets.QWidget):
 
         # --- ліворуч: файли (їх можна сховати кнопкою «Список файлів»)
         files_w = QtWidgets.QWidget()
-        files_w.setMinimumWidth(220)
+        files_w.setMinimumWidth(300)
         self._files_w = files_w
         ll = QtWidgets.QVBoxLayout(files_w)
         ll.setContentsMargins(0, 0, 6, 0)
         self.list = _FileList()
         self.list.files_dropped.connect(self.add_paths)
         self._auto_sel = False
+        self._viewed = None
         self.list.itemSelectionChanged.connect(self._user_selection_changed)
         ll.addWidget(self.list, 1)
         tools = QtWidgets.QHBoxLayout()
@@ -388,10 +390,19 @@ class WorkspacePage(QtWidgets.QWidget):
         self.summary.setObjectName("MutedLabel")
         self.summary.setWordWrap(True)
         ll.addWidget(self.summary)
-        split.addWidget(files_w)
+        # список файлів живе у власному вікні «Усі файли»: перемикання робить вкладки документів над сторінкою
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("Усі файли")
+        dlg.setModal(False)
+        dlg.resize(360, 520)
+        QtWidgets.QVBoxLayout(dlg).setContentsMargins(10, 10, 10, 10)
+        files_w.setParent(dlg)
+        dlg.layout().addWidget(files_w)
+        self._files_dlg = dlg
         btn_files = self.ribbon_special["@files"]
-        btn_files.setChecked(True)
-        btn_files.toggled.connect(files_w.setVisible)
+        btn_files.setChecked(False)
+        btn_files.toggled.connect(dlg.setVisible)
+        dlg.finished.connect(lambda *_: btn_files.setChecked(False))
 
 
         # --- по центру: перегляд (як в Acrobat Reader - головна частина вікна)
@@ -409,6 +420,8 @@ class WorkspacePage(QtWidgets.QWidget):
         self.doc_tabs.setVisible(False)
         self.doc_tabs.currentChanged.connect(self._tab_clicked)
         self.doc_tabs.tabCloseRequested.connect(self._tab_closed)
+        self.doc_tabs.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.doc_tabs.customContextMenuRequested.connect(self._tab_menu)
         cl.addWidget(self.doc_tabs)
         cl.addWidget(self.preview, 1)
         split.addWidget(center)
@@ -504,6 +517,16 @@ class WorkspacePage(QtWidgets.QWidget):
         self._set_out_dir(app_settings().value("workspace/out_dir", "") or "", save=False)
 
     # ----------------------------------------------------------- файли --
+    def dragEnterEvent(self, e):
+        e.acceptProposedAction() if e.mimeData().hasUrls() else super().dragEnterEvent(e)
+
+    def dropEvent(self, e):
+        if e.mimeData().hasUrls():
+            self.add_paths([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+            e.acceptProposedAction()
+        else:
+            super().dropEvent(e)
+
     def add_files_dialog(self):
         start = app_settings().value("last_dir", os.path.expanduser("~"))
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Додати файли", str(start), FILTER)
@@ -600,15 +623,39 @@ class WorkspacePage(QtWidgets.QWidget):
     def _sync_tab(self):
         files = self.model.files
         rows = self._selected_rows()
-        i = rows[-1] if rows else (0 if files else -1)
+        viewed = next((k for k, f in enumerate(files) if f.path == self._viewed), 0)
+        i = rows[-1] if rows else (viewed if files else -1)
         if 0 <= i < self.doc_tabs.count() and self.doc_tabs.currentIndex() != i:
             self.doc_tabs.blockSignals(True)
             self.doc_tabs.setCurrentIndex(i)
             self.doc_tabs.blockSignals(False)
 
     def _tab_clicked(self, i):
-        if 0 <= i < len(self.model.files):
+        if not 0 <= i < len(self.model.files):
+            return
+        if self._selected_rows():
             self._select_rows([i])
+        else:                      # нічого не вибрано (дії діють на всі файли): вкладка лише змінює, що видно
+            self._viewed = self.model.files[i].path
+            self._selection_changed()
+
+    def _tab_menu(self, pos):
+        i = self.doc_tabs.tabAt(pos)
+        if i < 0:
+            return
+        m = QtWidgets.QMenu(self)
+        a_close = m.addAction("Закрити")
+        a_others = m.addAction("Закрити інші")
+        a_others.setEnabled(self.doc_tabs.count() > 1)
+        m.addSeparator()
+        a_all = m.addAction("Усі файли…")
+        ch = m.exec_(self.doc_tabs.mapToGlobal(pos))
+        if ch is a_close:
+            self._tab_closed(i)
+        elif ch is a_others:
+            self.model.remove([r for r in range(len(self.model.files)) if r != i])
+        elif ch is a_all:
+            self.ribbon_special["@files"].setChecked(True)
 
     def _tab_closed(self, i):
         if 0 <= i < len(self.model.files):
@@ -641,7 +688,10 @@ class WorkspacePage(QtWidgets.QWidget):
     def _selection_changed(self):
         rows = self._selected_rows()
         files = self.model.files
-        self.preview.show_file(files[rows[-1]] if rows else (files[0] if files else None))
+        if rows:
+            self._viewed = None
+        viewed = next((f for f in files if f.path == self._viewed), None)
+        self.preview.show_file(files[rows[-1]] if rows else (viewed or (files[0] if files else None)))
         self._sync_tab()
         self._update_actions()
 

@@ -1690,14 +1690,16 @@ def test_ribbon_tabs_and_view_buttons(qapp, tmp_path):
     mode_before = page.preview._cont()
     page.ribbon_special["@continuous"].click()
     assert page.preview._cont() != mode_before
-    page.ribbon_special["@files"].setChecked(False)
-    assert not page._files_w.isVisibleTo(page)
+    page.ribbon_special["@files"].setChecked(True)
+    assert page._files_dlg.isVisible()
+    page._files_dlg.reject()
+    assert not page.ribbon_special["@files"].isChecked()
 
 
 def test_single_file_is_selected_and_shown_and_bottom_bar_hidden(qapp, tmp_path):
     page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "a.pdf")])
     assert page._selected_rows() == [0] and page.preview._doc is not None
-    assert page._files_w.isVisibleTo(page)                 # ліва панель не зникає
+    assert page._files_w.parentWidget() is page._files_dlg and not page._files_dlg.isVisible()   # списку на головному вікні немає
     assert not page.preview.bar_widget.isVisibleTo(page)   # нижній рядок масштабу прибрано
     page.add_paths([_text_pdf(tmp_path / "b.pdf")])
     assert page._selected_rows() == []                     # самовибір знято: дії діють на всі файли
@@ -1752,3 +1754,13 @@ def test_merge_and_split_open_in_dialog_not_side_panel(qapp, tmp_path):
         time.sleep(0.02)
     qapp.processEvents()
     assert page._dlg is None and page.current is None     # після успіху вікно саме закривається
+
+
+def test_tab_click_without_selection_keeps_actions_on_all_files(qapp, tmp_path):
+    a = make_pdf(tmp_path / "a.pdf", 1, "A")
+    b = make_pdf(tmp_path / "b.pdf", 1, "B")
+    page = _page_with_convert(qapp, tmp_path, [a, b])
+    page._select_rows([])
+    page.doc_tabs.setCurrentIndex(1)
+    assert page.preview.wf.name == "b.pdf" and page._selected_rows() == []
+    assert page.action_buttons["merge"].isEnabled()         # «Об'єднати» досі бачить обидва файли

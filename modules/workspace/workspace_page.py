@@ -644,6 +644,15 @@ class WorkspacePage(QtWidgets.QWidget):
                 action.refresh(self._target_files())
         self.btn_run.setEnabled(action is not None and not self._running)
         self._show_side(action is not None)
+        QtCore.QTimer.singleShot(0, self._fit_side_width)
+
+    def _fit_side_width(self):
+        """Права панель не менша за свій вміст: нічого не обрізається по краю."""
+        need = self.actions_box.minimumSizeHint().width() + 6
+        self.side.setMinimumWidth(max(330, need))
+        if self.side.isVisible() and self.side.width() < need:
+            sizes = self._split.sizes()
+            self._split.setSizes([sizes[0], max(sizes[1] - (need - sizes[2]), 300), need])
 
     def _show_side(self, on):
         """Права панель параметрів з'являється лише коли вибрано дію; інакше перегляд займає все вікно."""

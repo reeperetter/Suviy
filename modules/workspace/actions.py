@@ -1105,7 +1105,8 @@ class EditTextAction(Action):
         self.btn_new.toggled.connect(self._toggle_place)
         self.btn_delete = btn("Видалити", "Прибрати вибраний текст зі сторінки (Delete)", "trash", "BtnDanger")
         self.btn_delete.clicked.connect(self.delete_selected)
-        lay.addLayout(self._grid([self.btn_apply, self.btn_new, self.btn_delete], 3))
+        lay.addLayout(self._grid([self.btn_apply], 1))
+        lay.addLayout(self._grid([self.btn_new, self.btn_delete], 2))
 
         # --- малювання ---------------------------------------------------------
         lay.addSpacing(4)

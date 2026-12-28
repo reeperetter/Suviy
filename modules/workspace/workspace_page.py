@@ -490,11 +490,10 @@ class WorkspacePage(QtWidgets.QWidget):
         self.side = scroll
         split.addWidget(scroll)
         scroll.setVisible(False)
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 1)
-        split.setStretchFactor(2, 0)
-        split.setSizes([260, 800, 360])
-        split.setCollapsible(1, False)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 0)
+        split.setSizes([1000, 360])
+        split.setCollapsible(0, False)
 
         # --- рядок стану внизу: повідомлення й прогрес
         sbar = QtWidgets.QFrame()
@@ -770,7 +769,7 @@ class WorkspacePage(QtWidgets.QWidget):
         self.side.setMinimumWidth(max(330, need))
         if self.side.isVisible() and self.side.width() < need:
             sizes = self._split.sizes()
-            self._split.setSizes([sizes[0], max(sizes[1] - (need - sizes[2]), 300), need])
+            self._split.setSizes([max(sizes[0] - (need - sizes[1]), 300), need])
 
     def _open_dialog(self):
         if getattr(self, "_dlg", None) is not None:
@@ -820,9 +819,8 @@ class WorkspacePage(QtWidgets.QWidget):
         if on and not self.side.isVisible():
             self.side.setVisible(True)
             sizes = self._split.sizes()
-            if sizes[2] < 330:
-                total = sum(sizes)
-                self._split.setSizes([sizes[0], max(total - sizes[0] - 360, 400), 360])
+            if sizes[1] < 330:
+                self._split.setSizes([max(sum(sizes) - 360, 400), 360])
         elif not on:
             self.side.setVisible(False)
 

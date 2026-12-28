@@ -1,6 +1,7 @@
 """Попередній перегляд вибраного файлу (PDF - посторінково, зображення)."""
 import atexit
 import os
+import time
 import shutil
 import tempfile
 import threading
@@ -1641,10 +1642,15 @@ class PagePreview(QtWidgets.QWidget):
         last = self.thumbs.indexAt(vp.bottomLeft() - QtCore.QPoint(0, 1)).row()
         first = max(first, 0)
         last = self.thumbs.count() - 1 if last < 0 else last
-        for i in range(max(first - 1, 0), min(last + 2, self.thumbs.count())):
+        t0 = time.perf_counter()
+        rng = sorted(range(max(first - 1, 0), min(last + 2, self.thumbs.count())), key=lambda i: abs(i - self.page))
+        for i in rng:
             key = (i, self.rotation)
             pm = self._thumb_pm.get(key)
             if pm is None and i < len(self._doc):
+                if time.perf_counter() - t0 > 0.03:      # не більше ~30 мс за раз: інтерфейс не підвисає,
+                    self._thumb_timer.start(5)             # решту мініатюр домальовуємо наступними тактами
+                    return
                 r = self._doc[i].rect
                 k = 112 / max(r.height, r.width, 1)
                 m = pymupdf.Matrix(k, k).prerotate(self.rotation)

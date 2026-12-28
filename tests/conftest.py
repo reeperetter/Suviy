@@ -67,3 +67,18 @@ def _close_top_level_widgets():
         except RuntimeError:
             pass
     app.processEvents()
+
+
+@pytest.fixture(autouse=True)
+def _fail_on_slot_exceptions():
+    """PyQt друкує винятки зі слотів і йде далі; у тестах це має бути провалом, а не тихим повідомленням."""
+    import sys
+    errors = []
+    old = sys.excepthook
+    sys.excepthook = lambda *a: errors.append(a)
+    try:
+        yield
+    finally:
+        sys.excepthook = old
+    if errors:
+        raise AssertionError(f"Необроблений виняток у слоті Qt: {errors[0][1]!r}")

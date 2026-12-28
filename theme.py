@@ -346,6 +346,24 @@ def build_stylesheet():
         color: {COLORS['accent']};
         border-bottom: 3px solid {COLORS['accent']};
     }}
+    QTabBar#DocTabs::tab {{
+        background: {COLORS['input_bg']};
+        color: {COLORS['text_muted']};
+        border: 1px solid {COLORS['panel_border']};
+        border-bottom: none;
+        border-top-left-radius: 6px;
+        border-top-right-radius: 6px;
+        padding: 5px 12px;
+        margin-right: 2px;
+        max-width: 220px;
+        font-weight: 600;
+    }}
+    QTabBar#DocTabs::tab:selected {{
+        background: {COLORS['panel_bg']};
+        color: {COLORS['accent']};
+        border-bottom: 2px solid {COLORS['accent']};
+    }}
+    QTabBar#DocTabs::tab:hover {{ color: {COLORS['text_strong']}; }}
     QToolButton#RibbonBtn {{
         background: transparent;
         color: {COLORS['text_strong']};

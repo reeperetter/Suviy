@@ -1705,3 +1705,22 @@ def test_single_file_is_selected_and_shown_and_bottom_bar_hidden(qapp, tmp_path)
     page._select_rows([0])
     page.add_paths([_text_pdf(tmp_path / "c.pdf")])
     assert page._selected_rows() == [0]                    # ручний вибір користувача лишається
+
+
+def test_document_tabs_follow_files_and_selection(qapp, tmp_path):
+    a = make_pdf(tmp_path / "a.pdf", 1, "A")
+    b = make_pdf(tmp_path / "b.pdf", 2, "B")
+    page = _page_with_convert(qapp, tmp_path, [a, b])
+    page.resize(1000, 700)
+    page.show()
+    t = page.doc_tabs
+    assert t.count() == 2 and not t.isHidden()
+    t.setCurrentIndex(0)
+    t.setCurrentIndex(1)                                    # клік по вкладці вибирає файл і показує його
+    assert page._selected_rows() == [1] and page.preview.wf.name == "b.pdf"
+    page._select_rows([0])                                  # вибір у списку перемикає вкладку
+    assert t.currentIndex() == 0
+    t.tabCloseRequested.emit(0)                             # закриття вкладки прибирає файл
+    assert [f.name for f in page.model.files] == ["b.pdf"] and t.count() == 1
+    page.model.remove([0])
+    assert t.isHidden()

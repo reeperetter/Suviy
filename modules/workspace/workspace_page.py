@@ -373,7 +373,23 @@ class WorkspacePage(QtWidgets.QWidget):
 
 
         # --- по центру: перегляд (як в Acrobat Reader - головна частина вікна)
-        split.addWidget(self.preview)
+        center = QtWidgets.QWidget()
+        cl = QtWidgets.QVBoxLayout(center)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(4)
+        self.doc_tabs = QtWidgets.QTabBar()
+        self.doc_tabs.setObjectName("DocTabs")
+        self.doc_tabs.setTabsClosable(True)
+        self.doc_tabs.setExpanding(False)
+        self.doc_tabs.setUsesScrollButtons(True)
+        self.doc_tabs.setElideMode(QtCore.Qt.ElideMiddle)
+        self.doc_tabs.setDrawBase(False)
+        self.doc_tabs.setVisible(False)
+        self.doc_tabs.currentChanged.connect(self._tab_clicked)
+        self.doc_tabs.tabCloseRequested.connect(self._tab_closed)
+        cl.addWidget(self.doc_tabs)
+        cl.addWidget(self.preview, 1)
+        split.addWidget(center)
 
         # --- праворуч: параметри вибраної дії; без дії перегляд займає все вікно
         self.actions_box = QtWidgets.QFrame()
@@ -545,7 +561,36 @@ class WorkspacePage(QtWidgets.QWidget):
             self._auto_sel = False
         self.summary.setText(f"Файлів: {n} · {human_size(total)}" if n else
                              "Перетягніть файли сюди, додайте кнопкою або скануйте.")
+        self._rebuild_tabs()
         self._selection_changed()
+
+    def _rebuild_tabs(self):
+        t = self.doc_tabs
+        t.blockSignals(True)
+        while t.count():
+            t.removeTab(0)
+        for wf in self.model.files:
+            i = t.addTab(wf.name)
+            t.setTabToolTip(i, wf.path)
+        t.blockSignals(False)
+        t.setVisible(t.count() > 0)
+
+    def _sync_tab(self):
+        files = self.model.files
+        rows = self._selected_rows()
+        i = rows[-1] if rows else (0 if files else -1)
+        if 0 <= i < self.doc_tabs.count() and self.doc_tabs.currentIndex() != i:
+            self.doc_tabs.blockSignals(True)
+            self.doc_tabs.setCurrentIndex(i)
+            self.doc_tabs.blockSignals(False)
+
+    def _tab_clicked(self, i):
+        if 0 <= i < len(self.model.files):
+            self._select_rows([i])
+
+    def _tab_closed(self, i):
+        if 0 <= i < len(self.model.files):
+            self.model.remove([i])
 
     def _selected_rows(self):
         return sorted(self.list.row(i) for i in self.list.selectedItems())
@@ -575,6 +620,7 @@ class WorkspacePage(QtWidgets.QWidget):
         rows = self._selected_rows()
         files = self.model.files
         self.preview.show_file(files[rows[-1]] if rows else (files[0] if files else None))
+        self._sync_tab()
         self._update_actions()
 
     def _move(self, delta):

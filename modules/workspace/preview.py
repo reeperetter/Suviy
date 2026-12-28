@@ -836,7 +836,7 @@ class PagePreview(QtWidgets.QWidget):
         self._layout = []                          # (x, y, w, h) кожної сторінки у безперервному режимі
         self._view_key = None
         from modules.common.settings import app_settings
-        self.continuous = str(app_settings().value("view/continuous", "false")).lower() == "true"
+        self.continuous = str(app_settings().value("view/continuous", "true")).lower() == "true"
         self._scroll_timer = QtCore.QTimer(self)
         self._scroll_timer.setSingleShot(True)
         self._scroll_timer.setInterval(30)
@@ -897,7 +897,7 @@ class PagePreview(QtWidgets.QWidget):
                                 "view_thumbs")
         self.btn_thumbs.setCheckable(True)
         from modules.common.settings import app_settings as _as
-        self.btn_thumbs.setChecked(str(_as().value("view/thumbs", "false")).lower() == "true")
+        self.btn_thumbs.setChecked(str(_as().value("view/thumbs", "true")).lower() == "true")
         self.btn_prev = small("", "Попередня сторінка", lambda: self.goto(self.page - 1), 44, "chevron_left")
         self.btn_next = small("", "Наступна сторінка", lambda: self.goto(self.page + 1), 44, "chevron_right")
         self.label = QtWidgets.QLabel("")

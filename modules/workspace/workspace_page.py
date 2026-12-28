@@ -37,6 +37,36 @@ class _Bridge(QtCore.QObject):
     done = QtCore.pyqtSignal(object, str)   # [paths], помилка
 
 
+class _RibbonApi:
+    """Дає дії змогу додати власні групи кнопок у свою вкладку стрічки (вони зникають, коли дію закрито)."""
+
+    def __init__(self, row):
+        self.row = row
+        self._items = []
+
+    def add_group(self, caption, widget):
+        sep = QtWidgets.QFrame()
+        sep.setObjectName("RibbonSep")
+        sep.setFrameShape(QtWidgets.QFrame.VLine)
+        box = QtWidgets.QVBoxLayout()
+        box.setSpacing(0)
+        box.addWidget(widget, 1)
+        cap = QtWidgets.QLabel(caption)
+        cap.setObjectName("RibbonCaption")
+        cap.setAlignment(QtCore.Qt.AlignHCenter)
+        box.addWidget(cap)
+        pos = self.row.count() - 1             # останній елемент - розтяжка
+        self.row.insertWidget(pos, sep)
+        self.row.insertLayout(pos + 1, box)
+        self._items += [sep, widget, cap]
+
+    def clear(self):
+        for w in self._items:
+            w.setParent(None)
+            w.deleteLater()
+        self._items = []
+
+
 class _FileList(QtWidgets.QListWidget):
     files_dropped = QtCore.pyqtSignal(list)
 
@@ -118,23 +148,158 @@ class WorkspacePage(QtWidgets.QWidget):
                 b.setIcon(action_icon(a.icon, self._cat_of.get(a.id, "format")))
 
     # --------------------------------------------------------------- UI --
+    # Вкладки стрічки: (назва, [(підпис групи, [id дій])]); спеціальні елементи - рядки "@..."
+    RIBBON = (
+        ("Файл", (("Файли", ("@add", "@folder", "@scan", "@files")), ("Вивід", ("print",)))),
+        ("Перегляд", (("Масштаб", ("@zoom_out", "@zoom_in", "@fit", "@100")),
+                      ("Сторінки", ("@continuous", "@thumbs")))),
+        ("Редагування", (("Документ", ("edit",)), ("Текст і зображення", ("ocr", "translate")))),
+        ("Сторінки", (("Сторінки", ("merge", "split", "rotate")), ("Вигляд", ("crop",)))),
+        ("Інструменти", (("Файл", ("compress", "convert")),)),
+    )
+
+    def _ribbon_button(self, text, icon, cat, slot=None, checkable=False, tip=""):
+        b = QtWidgets.QToolButton()
+        b.setObjectName("RibbonBtn")
+        b.setProperty("cat", cat)
+        b.setText(text)
+        b.setToolButtonStyle(QtCore.Qt.ToolButtonTextUnderIcon)
+        b.setCheckable(checkable)
+        b.setAutoRaise(True)
+        b.setFixedHeight(68)
+        b.setMinimumWidth(max(76, b.fontMetrics().horizontalAdvance(text) + 26))
+        if icon:
+            b.setIcon(action_icon(icon, cat))
+            b.setIconSize(QtCore.QSize(28, 28))
+        if tip:
+            b.setToolTip(tip)
+        if slot is not None:
+            b.clicked.connect(slot)
+        return b
+
+    def _build_ribbon(self):
+        ribbon = QtWidgets.QFrame()
+        ribbon.setObjectName("Ribbon")
+        col = QtWidgets.QVBoxLayout(ribbon)
+        col.setContentsMargins(10, 4, 10, 4)
+        col.setSpacing(0)
+        tabs = QtWidgets.QHBoxLayout()
+        tabs.setSpacing(2)
+        self.ribbon_tabs_layout = tabs
+        self.ribbon_group = QtWidgets.QButtonGroup(self)
+        self.ribbon_group.setExclusive(True)
+        self.ribbon_tabs = []
+        self.ribbon_stack = QtWidgets.QStackedWidget()
+        self.ribbon_stack.setFixedHeight(100)
+        pv = self.preview
+        special = {
+            "@add": ("Додати файли", "add_file", "pages", self.add_files_dialog, False, "Додати файли (Ctrl+O)"),
+            "@folder": ("Додати теку", "folder", "pages", self.add_folder_dialog, False, ""),
+            "@scan": ("Сканувати", "scan", "pages", self.open_scan, False, "Сканувати зі сканера"),
+            "@files": ("Список файлів", "merge", "format", None, True, "Показати або сховати список файлів"),
+            "@zoom_out": ("Зменшити", "zoom_out", "format", lambda: pv.btn_out.click(), False, "Зменшити масштаб"),
+            "@zoom_in": ("Збільшити", "zoom_in", "format", lambda: pv.btn_in.click(), False, "Збільшити масштаб"),
+            "@fit": ("По вікну", "fit", "format", lambda: pv.btn_fit.click(), False, "Показати сторінку цілком"),
+            "@100": ("100%", "zoom_in", "format", lambda: pv.btn_100.click(), False, "Справжній розмір"),
+            "@continuous": ("Усі підряд", "view_scroll", "pages", lambda: pv.btn_mode.click(), False,
+                            "Перемкнути: одна сторінка чи всі підряд"),
+            "@thumbs": ("Мініатюри", "view_thumbs", "pages", lambda: pv.btn_thumbs.click(), False,
+                        "Показати або сховати мініатюри сторінок"),
+        }
+        self.ribbon_special = {}
+        self._ribbon_rows = {}
+        self._tab_of = {}
+        by_id = {a.id: a for a in self.actions}
+        index = {a.id: i for i, a in enumerate(self.actions)}
+        self.action_group = QtWidgets.QButtonGroup(self)
+        self.action_group.setExclusive(True)
+        self.action_buttons = {}
+        for ti, (tname, groups) in enumerate(self.RIBBON):
+            tab = QtWidgets.QPushButton(tname)
+            tab.setObjectName("RibbonTab")
+            tab.setCheckable(True)
+            tab.setFlat(True)
+            self.ribbon_group.addButton(tab, ti)
+            self.ribbon_tabs.append(tab)
+            tabs.addWidget(tab)
+            page = QtWidgets.QWidget()
+            row = QtWidgets.QHBoxLayout(page)
+            row.setContentsMargins(0, 4, 0, 0)
+            row.setSpacing(6)
+            for gi, (gname, items) in enumerate(groups):
+                if gi:
+                    sep = QtWidgets.QFrame()
+                    sep.setObjectName("RibbonSep")
+                    sep.setFrameShape(QtWidgets.QFrame.VLine)
+                    row.addWidget(sep)
+                box = QtWidgets.QVBoxLayout()
+                box.setSpacing(0)
+                btns = QtWidgets.QHBoxLayout()
+                btns.setSpacing(2)
+                for it in items:
+                    if it.startswith("@"):
+                        text, icon, cat, slot, chk, tip = special[it]
+                        b = self._ribbon_button(text, icon, cat, slot, chk, tip)
+                        self.ribbon_special[it] = b
+                    else:
+                        a = by_id[it]
+                        cat = GROUP_CATS.get(a.group, "format")
+                        self._cat_of[a.id] = cat
+                        b = self._ribbon_button(a.title, a.icon, cat, None, True)
+                        b.setProperty("action", a.id)
+                        i = index[a.id]
+                        b.setToolTip(f"{a.title} (Ctrl+{i + 1})" if i < 9 else a.title)
+                        self.action_group.addButton(b)
+                        self.action_buttons[a.id] = b
+                        b.clicked.connect(lambda _=False, act=a: self._select_action(act))
+                    btns.addWidget(b)
+                box.addLayout(btns)
+                cap = QtWidgets.QLabel(gname)
+                cap.setObjectName("RibbonCaption")
+                cap.setAlignment(QtCore.Qt.AlignHCenter)
+                box.addWidget(cap)
+                row.addLayout(box)
+            row.addStretch(1)
+            self._ribbon_rows[ti] = row
+            for _g, items in groups:
+                for it in items:
+                    if not it.startswith("@"):
+                        self._tab_of[it] = ti
+            self.ribbon_stack.addWidget(page)
+        self.ribbon_group.idClicked.connect(self.ribbon_stack.setCurrentIndex)
+        self.ribbon_tabs[0].setChecked(True)
+        # на вузькому вікні стрічка гортається вбік, а не розтягує вікно
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidget(self.ribbon_stack)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        scroll.setFixedHeight(114)
+        self.ribbon_scroll = scroll
+        col.addWidget(scroll)
+        return ribbon
+
     def _build(self):
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+        # перегляд має існувати до стрічки (її кнопки ним керують)
+        self.preview = PagePreview()
+        self.preview.setMinimumHeight(300)
+        ribbon = self._build_ribbon()
         bar = QtWidgets.QFrame()
         bar.setObjectName("TopBar")
         top = QtWidgets.QHBoxLayout(bar)
-        top.setContentsMargins(14, 8, 14, 8)
+        top.setContentsMargins(14, 6, 14, 6)
         self.logo = QtWidgets.QLabel()
-        self.logo.setPixmap(create_vector_icon("doc", COLORS["accent"]).pixmap(30, 30))
+        self.logo.setPixmap(create_vector_icon("doc", COLORS["accent"]).pixmap(26, 26))
         top.addWidget(self.logo)
         title = QtWidgets.QLabel("Suviy")
         title.setObjectName("AppTitle")
         top.addWidget(title)
-        tagline = QtWidgets.QLabel("  обʼєднання, розділення, OCR, переклад, редагування")
-        tagline.setObjectName("AppTagline")
-        top.addWidget(tagline)
+        top.addSpacing(18)
+        top.addLayout(self.ribbon_tabs_layout)
         top.addStretch()
         self.btn_theme = QtWidgets.QPushButton("")
         self.btn_theme.setObjectName("BtnSecondary")
@@ -149,43 +314,34 @@ class WorkspacePage(QtWidgets.QWidget):
         self.btn_settings.clicked.connect(self.settings_requested.emit)
         top.addWidget(self.btn_settings)
         outer.addWidget(bar)
+
+        outer.addWidget(ribbon)
+
         split = QtWidgets.QSplitter()
-        split.setChildrenCollapsible(False)
+        split.setChildrenCollapsible(True)
+        split.setHandleWidth(6)
         body = QtWidgets.QVBoxLayout()
-        body.setContentsMargins(16, 10, 16, 14)
+        body.setContentsMargins(10, 8, 10, 4)
         body.addWidget(split, 1)
         outer.addLayout(body, 1)
+        self._split = split
+        self._ribbon_api = _RibbonApi(self._ribbon_rows[self._tab_of["edit"]])
 
-        # --- ліва панель: файли
-        left = QtWidgets.QSplitter(QtCore.Qt.Vertical)
-        left.setChildrenCollapsible(False)
-        left.setMinimumWidth(540)
+        # --- ліворуч: файли (їх можна сховати кнопкою «Список файлів»)
         files_w = QtWidgets.QWidget()
-        files_w.setMinimumHeight(300)
+        files_w.setMinimumWidth(220)
         self._files_w = files_w
-        self._saved_split = None
         ll = QtWidgets.QVBoxLayout(files_w)
-        ll.setContentsMargins(0, 0, 8, 0)
-        row = QtWidgets.QHBoxLayout()
-        for text, slot, name, icon in (("Додати файли…", self.add_files_dialog, "BtnPrimary", "add_file"),
-                                       ("Додати теку…", self.add_folder_dialog, "BtnSecondary", "folder"),
-                                       ("Сканувати…", self.open_scan, "BtnSecondary", "scan")):
-            b = QtWidgets.QPushButton(text)
-            b.setObjectName(name)
-            set_icon(b, icon, "#FFFFFF" if name == "BtnPrimary" else DARK_ICON)
-            b.clicked.connect(slot)
-            row.addWidget(b)
-        ll.addLayout(row)
+        ll.setContentsMargins(0, 0, 6, 0)
         self.list = _FileList()
         self.list.files_dropped.connect(self.add_paths)
         self.list.itemSelectionChanged.connect(self._selection_changed)
-        self.list.setMinimumHeight(170)       # щонайменше ~5 файлів видно без прокрутки
         ll.addWidget(self.list, 1)
         tools = QtWidgets.QHBoxLayout()
         for text, slot, name, icon, tip in (("", lambda: self._move(-1), "BtnSecondary", "arrow_up", "Вгору"),
                                             ("", lambda: self._move(1), "BtnSecondary", "arrow_down", "Вниз"),
-                                            ("Прибрати", self._remove_selected, "BtnDanger", "trash", "Прибрати вибрані"),
-                                            ("Очистити", self.model.clear, "BtnDanger", "clear", "Очистити список")):
+                                            ("", self._remove_selected, "BtnDanger", "trash", "Прибрати вибрані"),
+                                            ("", self.model.clear, "BtnDanger", "clear", "Очистити список")):
             b = QtWidgets.QPushButton(text)
             b.setObjectName(name)
             b.setToolTip(tip)
@@ -195,72 +351,45 @@ class WorkspacePage(QtWidgets.QWidget):
         ll.addLayout(tools)
         self.summary = QtWidgets.QLabel("")
         self.summary.setObjectName("MutedLabel")
+        self.summary.setWordWrap(True)
         ll.addWidget(self.summary)
-        left.addWidget(files_w)
-        split.addWidget(left)
+        split.addWidget(files_w)
+        btn_files = self.ribbon_special["@files"]
+        btn_files.setChecked(True)
+        btn_files.toggled.connect(files_w.setVisible)
+        self._files_manual = False
+        btn_files.clicked.connect(lambda _=False: setattr(self, "_files_manual", True))
 
-        # --- права панель: великий перегляд зверху, дії знизу (розмір змінюється тягнучи)
-        self.preview = PagePreview()
-        self.preview.setMinimumHeight(300)
+        # --- по центру: перегляд (як в Acrobat Reader - головна частина вікна)
+        split.addWidget(self.preview)
 
-        self.actions_box = QtWidgets.QGroupBox("Дія")
+        # --- праворуч: параметри вибраної дії; без дії перегляд займає все вікно
+        self.actions_box = QtWidgets.QFrame()
+        self.actions_box.setObjectName("SidePanel")
         al = QtWidgets.QVBoxLayout(self.actions_box)
-        grid = QtWidgets.QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
-        self.action_group = QtWidgets.QButtonGroup(self)
-        self.action_group.setExclusive(True)
-        self.action_buttons = {}
-        cols = 3
-        row_i = 0
-        groups = []
-        for a in self.actions:
-            if not groups or groups[-1][0] != a.group:
-                groups.append((a.group, []))
-            groups[-1][1].append(a)
-        index = {a.id: i for i, a in enumerate(self.actions)}
-        for gname, acts in groups:
-            cat = GROUP_CATS.get(gname, "format")
-            cap = QtWidgets.QLabel(gname.upper())
-            cap.setObjectName("GroupCaption")
-            cap.setProperty("cat", cat)
-            grid.addWidget(cap, row_i, 0, 1, cols)
-            row_i += 1
-            for k, a in enumerate(acts):
-                b = QtWidgets.QPushButton(a.title)
-                b.setCheckable(True)
-                b.setObjectName("ActionBtn")
-                b.setProperty("cat", cat)
-                self._cat_of[a.id] = cat
-                if a.icon:
-                    b.setIcon(action_icon(a.icon, cat))
-                    b.setIconSize(QtCore.QSize(22, 22))
-                b.setMinimumHeight(38)
-                b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-                i = index[a.id]
-                if i < 9:
-                    b.setToolTip(f"{a.title} (Ctrl+{i + 1})")
-                elif a.id == "print":
-                    b.setToolTip(f"{a.title} (Ctrl+P)")
-                self.action_group.addButton(b)
-                self.action_buttons[a.id] = b
-                b.clicked.connect(lambda _=False, act=a: self._select_action(act))
-                grid.addWidget(b, row_i, k % cols)
-            row_i += 1
-        for c in range(cols):
-            grid.setColumnStretch(c, 1)
-        al.addLayout(grid)
+        al.setContentsMargins(8, 4, 4, 4)
+        head = QtWidgets.QHBoxLayout()
+        self.side_title = QtWidgets.QLabel("")
+        self.side_title.setObjectName("SideTitle")
+        head.addWidget(self.side_title, 1)
+        self.btn_close_action = QtWidgets.QPushButton("✕")
+        self.btn_close_action.setObjectName("BtnSecondary")
+        self.btn_close_action.setFixedWidth(34)
+        self.btn_close_action.setToolTip("Закрити панель (повернутися до перегляду)")
+        self.btn_close_action.clicked.connect(lambda: self._select_action(None))
+        head.addWidget(self.btn_close_action)
+        al.addLayout(head)
         self.hint = QtWidgets.QLabel("")
         self.hint.setObjectName("MutedLabel")
         self.hint.setWordWrap(True)
         al.addWidget(self.hint)
         self.options_holder = QtWidgets.QVBoxLayout()
         al.addLayout(self.options_holder)
-        # куди зберігати
         outrow = QtWidgets.QHBoxLayout()
         outrow.addWidget(QtWidgets.QLabel("Результат:"))
         self.out_label = QtWidgets.QLabel("")
         self.out_label.setObjectName("MutedLabel")
+        self.out_label.setWordWrap(True)
         outrow.addWidget(self.out_label, 1)
         b1 = QtWidgets.QPushButton("Змінити…")
         b1.setObjectName("BtnSecondary")
@@ -288,37 +417,36 @@ class WorkspacePage(QtWidgets.QWidget):
         run.addWidget(self.btn_run, 1)
         run.addWidget(self.btn_cancel)
         al.addLayout(run)
-        self.progress = QtWidgets.QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setMaximumHeight(8)
-        al.addWidget(self.progress)
-        self.status = QtWidgets.QLabel("")
-        self.status.setWordWrap(True)
-        al.addWidget(self.status)
-        # нижня панель прокручується, щоб перегляд завжди лишався великим
+        al.addStretch(1)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         scroll.setWidget(self.actions_box)
-        scroll.setMinimumHeight(200)
+        scroll.setMinimumWidth(330)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        left.addWidget(scroll)
-        left.setStretchFactor(0, 3)
-        left.setStretchFactor(1, 2)
-        left.setSizes([420, 400])
-        self._left_split = left
-        state = app_settings().value("workspace/left_split")
-        if state:
-            try:
-                left.restoreState(state)
-            except TypeError:
-                pass
-        left.splitterMoved.connect(lambda *_: app_settings().setValue(
-            "workspace/left_split", left.saveState()))
-        split.addWidget(self.preview)
+        self.side = scroll
+        split.addWidget(scroll)
+        scroll.setVisible(False)
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
-        split.setSizes([600, 800])
+        split.setStretchFactor(2, 0)
+        split.setSizes([260, 800, 360])
+        split.setCollapsible(1, False)
+
+        # --- рядок стану внизу: повідомлення й прогрес
+        sbar = QtWidgets.QFrame()
+        sbar.setObjectName("StatusBar")
+        sl = QtWidgets.QHBoxLayout(sbar)
+        sl.setContentsMargins(14, 3, 14, 3)
+        self.status = QtWidgets.QLabel("")
+        self.status.setWordWrap(False)
+        sl.addWidget(self.status, 1)
+        self.progress = QtWidgets.QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setMaximumHeight(8)
+        self.progress.setFixedWidth(220)
+        sl.addWidget(self.progress)
+        outer.addWidget(sbar)
         self._set_out_dir(app_settings().value("workspace/out_dir", "") or "", save=False)
 
     # ----------------------------------------------------------- файли --
@@ -391,6 +519,8 @@ class WorkspacePage(QtWidgets.QWidget):
                 item.setSelected(True)
         self.list.blockSignals(False)
         n = len(self.model.files)
+        if not self._files_manual:
+            self.ribbon_special["@files"].setChecked(n != 1)     # один файл - перегляд на всю ширину
         self.summary.setText(f"Файлів: {n} · {human_size(total)}" if n else
                              "Перетягніть файли сюди, додайте кнопкою або скануйте.")
         self._selection_changed()
@@ -455,8 +585,9 @@ class WorkspacePage(QtWidgets.QWidget):
                 w.deleteLater()
         if self.current is not None:
             self.current.detach_preview(self.preview)
+            self._ribbon_api.clear()
+            self.current.ribbon = None
         self.current = action
-        self._compact_files(bool(action is not None and getattr(action, "compact_files", False)))
         if action is not None:
             action.attach_preview(self.preview)
         if action is None:
@@ -467,27 +598,36 @@ class WorkspacePage(QtWidgets.QWidget):
                 b.setChecked(False)
             self.action_group.setExclusive(True)
             self.hint.setText("")
+            self.side_title.setText("")
         else:
             self.hint.setText(action.hint)
+            self.hint.setVisible(action.id != "edit")      # довга підказка редактора - у підказці заголовка
+            self.side_title.setText(action.title)
+            self.side_title.setToolTip(action.hint)
+            if action.id == "edit":
+                action.ribbon = self._ribbon_api
+            tab = self._tab_of.get(action.id)
+            if tab is not None:                      # вибір дії гарячою клавішею показує її вкладку
+                self.ribbon_tabs[tab].setChecked(True)
+                self.ribbon_stack.setCurrentIndex(tab)
             w = action.build_options(self)
             if w is not None:
                 self.options_holder.addWidget(w)
             if hasattr(action, "refresh"):
                 action.refresh(self._target_files())
         self.btn_run.setEnabled(action is not None and not self._running)
+        self._show_side(action is not None)
 
-    def _compact_files(self, on):
-        """Дії з великою панеллю (редактор) стискають список файлів, щоб було видно всі елементи керування."""
-        left = self._left_split
-        if on and self._saved_split is None:
-            self._saved_split = left.sizes()
-            self._files_w.setMinimumHeight(150)
-            total = sum(left.sizes())
-            left.setSizes([150, max(total - 150, 200)])
-        elif not on and self._saved_split is not None:
-            self._files_w.setMinimumHeight(300)
-            left.setSizes(self._saved_split)
-            self._saved_split = None
+    def _show_side(self, on):
+        """Права панель параметрів з'являється лише коли вибрано дію; інакше перегляд займає все вікно."""
+        if on and not self.side.isVisible():
+            self.side.setVisible(True)
+            sizes = self._split.sizes()
+            if sizes[2] < 330:
+                total = sum(sizes)
+                self._split.setSizes([sizes[0], max(total - sizes[0] - 360, 400), 360])
+        elif not on:
+            self.side.setVisible(False)
 
     def select_action_index(self, index):
         """Вибір дії за номером (швидкі клавіші Ctrl+1…8)."""

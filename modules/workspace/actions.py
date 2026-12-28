@@ -27,7 +27,7 @@ from modules.pdf_translator.images_pdf import images_to_pdf
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_PDF, KIND_TEXT
 from modules.workspace import fonts, ops, printing
 from modules.workspace.editor_model import EditSession, is_global, is_shape, is_text, kind_of
-from ui_icons import set_icon
+from ui_icons import action_icon, set_icon
 from modules.workspace.ops import crop_pdf, rotate_pdf
 
 
@@ -810,7 +810,6 @@ class EditTextAction(Action):
     title = "Редактор PDF"
     group = "Текст"
     icon = "edit"
-    compact_files = True
     hint = ("Клацніть на текст у перегляді, виправте його праворуч і натисніть «Застосувати» - "
             "правка одразу видна. Виправлений текст можна перетягувати й змінювати йому розмір "
             "рамкою; Ctrl+Z / Ctrl+Y - скасувати й повторити. «Виконати» збереже новий PDF. "
@@ -972,6 +971,24 @@ class EditTextAction(Action):
         cap.setProperty("cat", cat)
         return cap
 
+    def _place(self, lay, caption, cat, grid):
+        """Група кнопок іде у стрічку (self.ribbon), а без неї - в бічну панель під підписом."""
+        ribbon = getattr(self, "ribbon", None)
+        if ribbon is not None:
+            w = QtWidgets.QWidget()
+            w.setLayout(grid)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(3)
+            ribbon.add_group(caption, w)
+        else:
+            lay.addSpacing(4)
+            lay.addWidget(self._caption(caption, cat))
+            lay.addLayout(grid)
+
+    @property
+    def _btn_name(self):
+        return "RibbonSmall" if getattr(self, "ribbon", None) is not None else "BtnSecondary"
+
     @staticmethod
     def _grid(buttons, cols):
         """Кнопки рівними колонками однакової ширини."""
@@ -984,10 +1001,13 @@ class EditTextAction(Action):
         return g
 
     @staticmethod
-    def _button(text, tip="", icon=None, name="BtnSecondary", size=16):
+    def _button(text, tip="", icon=None, name="BtnSecondary", size=16, cat="format"):
         b = QtWidgets.QPushButton(text)
         b.setObjectName(name)
-        if icon:
+        if icon and name == "RibbonSmall":       # у світлій стрічці іконки кольорові, як у великих кнопок
+            b.setIcon(action_icon(icon, cat))
+            b.setIconSize(QtCore.QSize(size, size))
+        elif icon:
             set_icon(b, icon, size=size)
         if tip:
             b.setToolTip(tip)
@@ -1139,25 +1159,24 @@ class EditTextAction(Action):
 
         # --- малювання ---------------------------------------------------------
         lay.addSpacing(4)
-        lay.addWidget(self._caption("Малювання", "format"))
+        if getattr(self, "ribbon", None) is None:
+            lay.addWidget(self._caption("Малювання", "format"))
         self._build_draw_tools(lay)
 
         # --- вставити ----------------------------------------------------------
-        lay.addSpacing(4)
-        lay.addWidget(self._caption("Вставлення", "pages"))
-        self.btn_image = btn("Зображення…", "Вставити картинку на поточну сторінку", "ed_image")
+        def rbtn(text, tip="", icon=None, cat="pages"):
+            return btn(text, tip, icon, name=self._btn_name, cat=cat)
+        self.btn_image = rbtn("Зображення…", "Вставити картинку на поточну сторінку", "ed_image")
         self.btn_image.clicked.connect(self.insert_image)
-        self.btn_sign = btn("Підпис…", "Вставити підпис із фото чи скану: світле тло стане прозорим", "ed_signature")
+        self.btn_sign = rbtn("Підпис…", "Вставити підпис із фото чи скану: світле тло стане прозорим", "ed_signature")
         self.btn_sign.clicked.connect(self.insert_signature)
-        self.btn_wm = btn("Водяний знак…", "Діагональний напівпрозорий напис на всіх сторінках", "ed_watermark")
+        self.btn_wm = rbtn("Водяний знак…", "Діагональний напівпрозорий напис на всіх сторінках", "ed_watermark")
         self.btn_wm.clicked.connect(lambda: self.edit_global("watermark"))
-        self.btn_num = btn("Нумерація…", "Номери сторінок: позиція, формат, початковий номер", "ed_pagenum")
+        self.btn_num = rbtn("Нумерація…", "Номери сторінок: позиція, формат, початковий номер", "ed_pagenum")
         self.btn_num.clicked.connect(lambda: self.edit_global("pagenum"))
-        lay.addLayout(self._grid([self.btn_image, self.btn_sign, self.btn_wm, self.btn_num], 2))
+        self._place(lay, "Вставлення", "pages", self._grid([self.btn_image, self.btn_sign, self.btn_wm, self.btn_num], 2))
 
         # --- правки ------------------------------------------------------------
-        lay.addSpacing(4)
-        lay.addWidget(self._caption("Буфер і скасування", "output"))
         self.clip_buttons = {}
         clip = []
         for key, label, tip, slot in (
@@ -1165,21 +1184,21 @@ class EditTextAction(Action):
                 ("cut", "Вирізати", "Ctrl+X", self.cut_selected),
                 ("paste", "Вставити", "Ctrl+V - об'єкт, картинку чи текст із буфера", self.paste_clipboard),
                 ("dup", "Дублювати", "Ctrl+D", self.duplicate_selected)):
-            b = btn(label, tip, "ed_" + {"dup": "duplicate"}.get(key, key))
+            b = rbtn(label, tip, "ed_" + {"dup": "duplicate"}.get(key, key), "output")
             b.clicked.connect(slot)
             clip.append(b)
             self.clip_buttons[key] = b
-        lay.addLayout(self._grid(clip, 4))
-        self.btn_undo = btn("Скасувати", "Скасувати останню дію (Ctrl+Z)", "undo")
+        self._place(lay, "Буфер", "output", self._grid(clip, 2))
+        self.btn_undo = rbtn("Скасувати", "Скасувати останню дію (Ctrl+Z)", "undo", "output")
         self.btn_undo.clicked.connect(self.undo_last)
-        self.btn_redo = btn("Повторити", "Повторити скасовану дію (Ctrl+Y)", "redo")
+        self.btn_redo = rbtn("Повторити", "Повторити скасовану дію (Ctrl+Y)", "redo", "output")
         self.btn_redo.clicked.connect(self.redo_last)
-        self.btn_revert = btn("Повернути оригінал", "Прибрати правку вибраного об'єкта: на сторінці знову старий текст",
-                              "ed_revert")
+        self.btn_revert = rbtn("Повернути оригінал", "Прибрати правку вибраного об'єкта: на сторінці знову старий текст",
+                              "ed_revert", "output")
         self.btn_revert.clicked.connect(self.revert_selected)
-        self.btn_reset = btn("Скинути все", "Прибрати всі правки документа", "clear", "BtnDanger")
+        self.btn_reset = rbtn("Скинути все", "Прибрати всі правки документа", "clear", "output")
         self.btn_reset.clicked.connect(self.reset_edits)
-        lay.addLayout(self._grid([self.btn_undo, self.btn_redo, self.btn_revert, self.btn_reset], 2))
+        self._place(lay, "Правки", "output", self._grid([self.btn_undo, self.btn_redo, self.btn_revert, self.btn_reset], 2))
         self.status = QtWidgets.QLabel("")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -1343,9 +1362,13 @@ class EditTextAction(Action):
         self.tool_buttons = {}
         for i, (key, label) in enumerate(self.TOOLS):
             b = QtWidgets.QPushButton(label)
-            b.setObjectName("BtnSecondary")
+            b.setObjectName(self._btn_name)
             b.setCheckable(True)
-            set_icon(b, "tool_" + key, size=16)
+            if getattr(self, "ribbon", None) is not None:
+                b.setIcon(action_icon("tool_" + key, "format"))
+                b.setIconSize(QtCore.QSize(16, 16))
+            else:
+                set_icon(b, "tool_" + key, size=16)
             b.setToolTip({"select": "Вибір і редагування тексту",
                           "erase": "Гумка: проведіть мишею, як пензлем (товщина - поле «pt» нижче). Текст, "
                                    "картинки й лінії під слідом зникнуть. Місце зафарбується кольором фону "
@@ -1358,7 +1381,9 @@ class EditTextAction(Action):
             b.clicked.connect(lambda _=False, k=key: self._set_tool(k))
             grid.addWidget(b, i // 3, i % 3)
         self.tool_buttons["select"].setChecked(True)
-        lay.addLayout(grid)
+        self._place(lay, "Малювання", "format", grid)
+        if getattr(self, "ribbon", None) is not None:
+            lay.addWidget(self._caption("Лінія й заливка", "format"))
         self.stroke_btn = QtWidgets.QPushButton("Колір…")
         self.stroke_btn.setObjectName("BtnSecondary")
         self.stroke_btn.setToolTip("Колір лінії")

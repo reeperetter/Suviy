@@ -1640,14 +1640,28 @@ def test_search_on_scan_without_text_hints_ocr(qapp, tmp_path):
 def test_editor_panel_has_consistent_layout(qapp, tmp_path):
     """Блок «Лінія/Заливка» без дублювання підписів; Ж/К/П/З - кнопки-перемикачі; список файлів стиснуто."""
     page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "l.pdf")])
-    sizes_before = page._left_split.sizes()
+    page.btn_close_action.click()
+    assert not page.side.isVisibleTo(page)        # без дії перегляд займає все вікно
     page.action_buttons["edit"].click()
+    assert page.side.isVisibleTo(page) and page.side_title.text() == "Редактор PDF"
     act = page.current
     assert act.stroke_btn.text() == act.fill_btn.text() == "Колір…"
     assert act.fill_check.text() == "Заливка"
     for b in (act.bold, act.italic, act.underline, act.strike):
         assert b.isCheckable()
-    assert page._files_w.minimumHeight() < 300
-    page.action_buttons["compress"].click()
-    assert page._files_w.minimumHeight() == 300 and page._saved_split is None
-    assert sizes_before
+    page.btn_close_action.click()
+    assert page.current is None and not page.side.isVisibleTo(page)
+    assert not page.action_buttons["edit"].isChecked()
+
+
+def test_ribbon_tabs_and_view_buttons(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "r.pdf")])
+    assert [t.text() for t in page.ribbon_tabs] == ["Файл", "Перегляд", "Редагування", "Сторінки", "Інструменти"]
+    assert set(page.action_buttons) == {a.id for a in page.actions}
+    page.ribbon_tabs[1].click()
+    assert page.ribbon_stack.currentIndex() == 1
+    mode_before = page.preview._cont()
+    page.ribbon_special["@continuous"].click()
+    assert page.preview._cont() != mode_before
+    page.ribbon_special["@files"].setChecked(False)
+    assert not page._files_w.isVisibleTo(page)

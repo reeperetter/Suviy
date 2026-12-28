@@ -18,7 +18,12 @@ def qapp():
                              tempfile.mkdtemp())
     QtCore.QSettings.setPath(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope,
                              tempfile.mkdtemp())
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    # тести перегляду розраховані на режим «одна сторінка» без мініатюр; усі інші режими вмикаються явно
+    from modules.common.settings import app_settings
+    app_settings().setValue("view/continuous", "false")
+    app_settings().setValue("view/thumbs", "false")
+    return app
 
 
 @pytest.fixture
@@ -45,3 +50,20 @@ def _fonts_warm():
     from modules.workspace import fonts
     fonts.system_registry()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _close_top_level_widgets():
+    """Вікна, створені тестом, не мають доживати до наступних тестів (накопичені вікна давали segfault)."""
+    yield
+    from PyQt5 import QtWidgets
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return
+    for w in app.topLevelWidgets():
+        try:
+            w.close()
+            w.deleteLater()
+        except RuntimeError:
+            pass
+    app.processEvents()

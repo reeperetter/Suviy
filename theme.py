@@ -328,6 +328,82 @@ def build_stylesheet():
         background-color: {COLORS['panel_bg']};
         border-bottom: 1px solid {COLORS['panel_border']};
     }}
+    QFrame#Ribbon {{
+        background-color: {COLORS['panel_bg']};
+        border-bottom: 1px solid {COLORS['panel_border']};
+    }}
+    QPushButton#RibbonTab {{
+        background: transparent;
+        color: {COLORS['text_muted']};
+        border: none;
+        border-bottom: 3px solid transparent;
+        border-radius: 0;
+        padding: 6px 16px;
+        font-weight: 700;
+    }}
+    QPushButton#RibbonTab:hover {{ color: {COLORS['text_strong']}; }}
+    QPushButton#RibbonTab:checked {{
+        color: {COLORS['accent']};
+        border-bottom: 3px solid {COLORS['accent']};
+    }}
+    QToolButton#RibbonBtn {{
+        background: transparent;
+        color: {COLORS['text_strong']};
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 4px 6px;
+        font-weight: 600;
+    }}
+    QToolButton#RibbonBtn:hover {{
+        background-color: {COLORS['input_bg']};
+        border-color: {COLORS['panel_border']};
+    }}
+    QToolButton#RibbonBtn:disabled {{ color: {COLORS['text_faint']}; }}
+    QToolButton#RibbonBtn:checked {{
+        background-color: {COLORS['accent']};
+        border-color: {COLORS['accent']};
+        color: {COLORS['text_on_accent']};
+    }}
+    QToolButton#RibbonBtn[cat="pages"]:checked {{ background-color: {CATEGORY_COLORS['pages']}; border-color: {CATEGORY_COLORS['pages']}; }}
+    QToolButton#RibbonBtn[cat="format"]:checked {{ background-color: {CATEGORY_COLORS['format']}; border-color: {CATEGORY_COLORS['format']}; }}
+    QToolButton#RibbonBtn[cat="text"]:checked {{ background-color: {CATEGORY_COLORS['text']}; border-color: {CATEGORY_COLORS['text']}; }}
+    QToolButton#RibbonBtn[cat="output"]:checked {{ background-color: {CATEGORY_COLORS['output']}; border-color: {CATEGORY_COLORS['output']}; }}
+    QLabel#RibbonCaption {{
+        color: {COLORS['text_faint']};
+        background: transparent;
+        font-size: 11px;
+    }}
+    QFrame#RibbonSep {{ color: {COLORS['panel_border']}; background: {COLORS['panel_border']}; max-width: 1px; }}
+    QPushButton#RibbonSmall {{
+        background: transparent;
+        color: {COLORS['text_strong']};
+        border: 1px solid {COLORS['panel_border']};
+        border-radius: 5px;
+        padding: 2px 8px;
+        font-weight: 600;
+        font-size: 12px;
+        text-align: left;
+        min-height: 20px;
+    }}
+    QPushButton#RibbonSmall:hover {{ background-color: {COLORS['input_bg']}; border-color: {COLORS['border_hover']}; }}
+    QPushButton#RibbonSmall:disabled {{ color: {COLORS['text_faint']}; }}
+    QPushButton#RibbonSmall:checked {{
+        background-color: {CATEGORY_COLORS['format']};
+        border-color: {CATEGORY_COLORS['format']};
+        color: {COLORS['text_on_accent']};
+    }}
+    QFrame#SidePanel {{ background: transparent; }}
+    QLabel#SideTitle {{
+        color: {COLORS['text_heading']};
+        background: transparent;
+        font-size: 15px;
+        font-weight: 800;
+    }}
+    QFrame#StatusBar {{
+        background-color: {COLORS['panel_bg']};
+        border-top: 1px solid {COLORS['panel_border']};
+    }}
+    QFrame#StatusBar QLabel {{ background: transparent; }}
     QFrame#UpdateBanner {{
         background-color: {COLORS['accent']};
         border-bottom: 1px solid {COLORS['panel_border']};

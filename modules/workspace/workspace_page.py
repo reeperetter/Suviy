@@ -54,6 +54,8 @@ class _RibbonApi:
         cap = QtWidgets.QLabel(caption)
         cap.setObjectName("RibbonCaption")
         cap.setAlignment(QtCore.Qt.AlignHCenter)
+        cap.setVisible(False)                  # підписи груп забирають висоту, а кнопки й так підписані
+        widget.setToolTip(widget.toolTip() or caption)
         box.addWidget(cap)
         pos = self.row.count() - 1             # останній елемент - розтяжка
         self.row.insertWidget(pos, sep)
@@ -128,6 +130,12 @@ class WorkspacePage(QtWidgets.QWidget):
         self._bridge.done.connect(self._on_done)
         self._thumbs = {}
         self._build()
+        for seq, slot in (("Ctrl+F", lambda: self.preview.show_search()),
+                          ("F3", lambda: self.preview.search_step(1)),
+                          ("Shift+F3", lambda: self.preview.search_step(-1))):
+            sc = QtWidgets.QShortcut(QtGui.QKeySequence(seq), self)
+            sc.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(slot)
         self.model.changed.connect(self._refresh_list)
         self._update_actions()
 
@@ -151,7 +159,7 @@ class WorkspacePage(QtWidgets.QWidget):
     # Вкладки стрічки: (назва, [(підпис групи, [id дій])]); спеціальні елементи - рядки "@..."
     RIBBON = (
         ("Файл", (("Файли", ("@add", "@folder", "@scan", "@files")), ("Вивід", ("print",)))),
-        ("Перегляд", (("Масштаб", ("@zoom_out", "@zoom_in", "@fit", "@100")),
+        ("Перегляд", (("Пошук", ("@search",)), ("Масштаб", ("@zoom_out", "@zoom_in", "@fit", "@100")),
                       ("Сторінки", ("@prev", "@next", "@continuous", "@thumbs")))),
         ("Редагування", (("Документ", ("edit",)), ("Текст і зображення", ("ocr", "translate")))),
         ("Сторінки", (("Сторінки", ("merge", "split", "rotate")), ("Вигляд", ("crop",)))),
@@ -166,11 +174,11 @@ class WorkspacePage(QtWidgets.QWidget):
         b.setToolButtonStyle(QtCore.Qt.ToolButtonTextUnderIcon)
         b.setCheckable(checkable)
         b.setAutoRaise(True)
-        b.setFixedHeight(56)
+        b.setFixedHeight(48)
         b.setMinimumWidth(max(76, b.fontMetrics().horizontalAdvance(text) + 26))
         if icon:
             b.setIcon(action_icon(icon, cat))
-            b.setIconSize(QtCore.QSize(22, 22))
+            b.setIconSize(QtCore.QSize(20, 20))
         if tip:
             b.setToolTip(tip)
         if slot is not None:
@@ -190,13 +198,14 @@ class WorkspacePage(QtWidgets.QWidget):
         self.ribbon_group.setExclusive(True)
         self.ribbon_tabs = []
         self.ribbon_stack = QtWidgets.QStackedWidget()
-        self.ribbon_stack.setFixedHeight(72)
+        self.ribbon_stack.setFixedHeight(50)
         pv = self.preview
         special = {
             "@add": ("Додати файли", "add_file", "pages", self.add_files_dialog, False, "Додати файли (Ctrl+O)"),
             "@folder": ("Додати теку", "folder", "pages", self.add_folder_dialog, False, ""),
             "@scan": ("Сканувати", "scan", "pages", self.open_scan, False, "Сканувати зі сканера"),
             "@files": ("Список файлів", "merge", "format", None, True, "Показати або сховати список файлів"),
+            "@search": ("Пошук", "search", "format", lambda: pv.show_search(), False, "Знайти в документі (Ctrl+F)"),
             "@zoom_out": ("Зменшити", "zoom_out", "format", lambda: pv.btn_out.click(), False, "Зменшити масштаб"),
             "@zoom_in": ("Збільшити", "zoom_in", "format", lambda: pv.btn_in.click(), False, "Збільшити масштаб"),
             "@fit": ("По вікну", "fit", "format", lambda: pv.btn_fit.click(), False, "Показати сторінку цілком"),
@@ -259,6 +268,7 @@ class WorkspacePage(QtWidgets.QWidget):
                 cap = QtWidgets.QLabel(gname)
                 cap.setObjectName("RibbonCaption")
                 cap.setAlignment(QtCore.Qt.AlignHCenter)
+                cap.setVisible(False)
                 box.addWidget(cap)
                 row.addLayout(box)
             row.addStretch(1)
@@ -277,7 +287,7 @@ class WorkspacePage(QtWidgets.QWidget):
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
-        scroll.setFixedHeight(92)
+        scroll.setFixedHeight(64)
         self.ribbon_scroll = scroll
         col.addWidget(scroll)
         return ribbon

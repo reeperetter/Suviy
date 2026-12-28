@@ -1148,27 +1148,58 @@ def test_theme_switch(qapp, tmp_path):
     assert theme.COLORS == theme.LIGHT_COLORS and theme.CATEGORY_COLORS == theme.LIGHT_CATEGORY
 
 
-def test_editor_search(qapp, tmp_path):
+def test_search_works_without_editor_and_is_hidden_by_default(qapp, tmp_path):
     page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "s.pdf", 3, "alpha beta")])
+    page.resize(1000, 700)
+    page.show()
+    pv = page.preview
+    assert not pv.search_is_open()          # без Ctrl+F смуги немає
+    pv.show_search()
+    assert pv.search_is_open()
+    pv.search_edit.setText("beta")
+    assert len(pv.matches) == 3 and pv.search_label.text() == "1 / 3"
+    pv.search_step(1)
+    assert pv.page == 1 and pv.search_label.text() == "2 / 3"
+    pv.search_step(-1)
+    pv.search_step(-1)                        # з першого - на останній (циклічно)
+    assert pv.page == 2 and pv.search_label.text() == "3 / 3"
+    pv.search_edit.setText("немає такого")
+    assert pv.matches == [] and pv.search_label.text() == "немає" and pv.view.found == []
+    pv.search_edit.setText("alpha")
+    assert len(pv.matches) == 3
+    page.action_buttons["print"].click()      # зміна дії пошук не чіпає
+    assert pv.search_is_open() and len(pv.matches) == 3
+    pv.hide_search()
+    assert not pv.search_is_open() and pv.view.found == [] and pv.search_edit.text() == ""
+
+
+def test_ctrl_f_and_ribbon_button_open_search(qapp, tmp_path):
+    from PyQt5 import QtGui
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "s.pdf", 2, "alpha")])
+    page.resize(1000, 700)
+    page.show()
+    assert not page.preview.search_is_open()
+    page.ribbon_special["@search"].click()
+    assert page.preview.search_is_open()
+    page.preview.hide_search()
+    sc = [c for c in page.findChildren(QtWidgets.QShortcut) if c.key() == QtGui.QKeySequence("Ctrl+F")]
+    assert len(sc) == 1
+    sc[0].activated.emit()
+    assert page.preview.search_is_open()
+
+
+def test_search_follows_editor_changes(qapp, tmp_path):
+    page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "s.pdf", 3, "alpha beta")])
+    page.resize(1000, 700)
+    page.show()
     page.action_buttons["edit"].click()
-    act = page.current
-    act.search_edit.setText("beta")
-    assert len(act.matches) == 3 and act.search_label.text() == "1 / 3"
-    assert len(page.preview.view.found) == 1 and page.preview.view.found_cur == 0
-    act.search_step(1)
-    assert page.preview.page == 1 and act.search_label.text() == "2 / 3"
-    act.search_step(-1)
-    act.search_step(-1)                       # з першого - на останній (циклічно), сторінка 3
-    assert page.preview.page == 2 and act.search_label.text() == "3 / 3"
-    act.search_edit.setText("немає такого")
-    assert act.matches == [] and act.search_label.text() == "немає" and page.preview.view.found == []
-    # правка тексту оновлює пошук
-    act.search_edit.setText("alpha")
-    assert len(act.matches) == 3
-    act.tool_buttons["note"].click()
-    act.tool_buttons["select"].click()
-    page.action_buttons["print"].click()      # перемкнули дію: підсвітка зникає
-    assert page.preview.view.found == []
+    pv = page.preview
+    pv.show_search()
+    pv.search_edit.setText("alpha")
+    assert len(pv.matches) == 3
+    page.current.tool_buttons["note"].click()
+    page.current.tool_buttons["select"].click()
+    assert len(pv.matches) == 3
 
 
 def test_text_underline_strike_and_brush_eraser(tmp_path):
@@ -1528,7 +1559,6 @@ def test_continuous_selection_across_pages_and_search_everywhere(qapp, tmp_path)
     page.resize(1000, 700)
     page.show()
     page.action_buttons["edit"].click()
-    act = page.current
     pv = page.preview
     pv.set_continuous(True)
     pv.goto(0)
@@ -1542,9 +1572,10 @@ def test_continuous_selection_across_pages_and_search_everywhere(qapp, tmp_path)
     pv.clear_text_selection()
     assert not pv._slots[1].sel and not pv.view.sel_rects
     # пошук підсвічує збіги на всіх сторінках стрічки
-    act.search_edit.setText("old")
-    act.search_run()
-    assert len(act.matches) == 3
+    pv.show_search()
+    pv.search_edit.setText("old")
+    pv.search_run()
+    assert len(pv.matches) == 3
     assert pv._slots[1].found and pv._slots[2].found and pv.view.found
     pv.set_continuous(False)
 
@@ -1605,21 +1636,17 @@ def test_search_page_ignores_case_for_cyrillic():
 
 
 def test_search_bar_is_above_page_with_case_toggle(qapp, tmp_path):
-    """Пошук - окрема смуга над сторінкою, а не рядок у бічній панелі; є перемикач регістру."""
+    """Пошук - окрема смуга над сторінкою; є перемикач регістру."""
     page = _page_with_convert(qapp, tmp_path, [_text_pdf(tmp_path / "s.pdf")])
-    page.action_buttons["edit"].click()
-    act = page.current
-    assert act.search_bar.parentWidget() is page.preview
-    assert not page.preview.isAncestorOf(act.text_edit)
-    act.search_edit.setText("HELLO")
-    assert len(act.matches) == 1 and act.search_label.text() == "1 / 1"
-    act.search_case.setChecked(True)
-    assert act.matches == [] and act.search_label.text() == "немає"
-    act.search_edit.setText("Hello")
-    assert len(act.matches) == 1
-    # після виходу з дії смуга пошуку зникає зі сторінки й очищається
-    page.action_buttons["compress"].click()
-    assert act.search_bar.parentWidget() is None and act.search_edit.text() == ""
+    pv = page.preview
+    assert pv.search_bar.parentWidget() is pv
+    pv.show_search()
+    pv.search_edit.setText("HELLO")
+    assert len(pv.matches) == 1 and pv.search_label.text() == "1 / 1"
+    pv.search_case.setChecked(True)
+    assert pv.matches == [] and pv.search_label.text() == "немає"
+    pv.search_edit.setText("Hello")
+    assert len(pv.matches) == 1
 
 
 def test_search_on_scan_without_text_hints_ocr(qapp, tmp_path):
@@ -1631,10 +1658,10 @@ def test_search_on_scan_without_text_hints_ocr(qapp, tmp_path):
     path = tmp_path / "scan.pdf"
     d.save(str(path))
     page = _page_with_convert(qapp, tmp_path, [str(path)])
-    page.action_buttons["edit"].click()
-    act = page.current
-    act.search_edit.setText("щось")
-    assert "OCR" in act.search_label.text()
+    pv = page.preview
+    pv.show_search()
+    pv.search_edit.setText("щось")
+    assert "OCR" in pv.search_label.text()
 
 
 def test_editor_panel_has_consistent_layout(qapp, tmp_path):

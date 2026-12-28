@@ -9,6 +9,7 @@ import pymupdf
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.crashlog import logger
+from modules.workspace import ops
 from modules.workspace.files import KIND_IMAGE, KIND_OFFICE, KIND_TEXT
 from ui_icons import set_icon
 
@@ -807,6 +808,8 @@ class PagePreview(QtWidgets.QWidget):
         self._top = QtWidgets.QVBoxLayout()          # смуга над сторінкою (пошук тощо), її наповнює дія
         self._top.setSpacing(0)
         lay.addLayout(self._top)
+        self._build_search_bar()
+        lay.addWidget(self.search_bar)
         self.view = _PageLabel("Виберіть файл у списку,\nщоб побачити його сторінки.")
         self.view.setAlignment(QtCore.Qt.AlignCenter)
         self.view.setObjectName("MutedLabel")
@@ -1114,6 +1117,153 @@ class PagePreview(QtWidgets.QWidget):
         self.view.region_sel = index
         self.view.update()
 
+    # --- пошук (працює для будь-якого PDF у перегляді, незалежно від дії) ----------------
+    def _build_search_bar(self):
+        bar = QtWidgets.QWidget()
+        h = QtWidgets.QHBoxLayout(bar)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        self.search_edit = QtWidgets.QLineEdit()
+        self.search_edit.setPlaceholderText("Пошук у документі (Enter - далі, Esc - закрити)")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self.search_run)
+        self.search_edit.returnPressed.connect(lambda: self.search_step(1))
+        self.search_case = QtWidgets.QPushButton("Aa")
+        self.search_case.setObjectName("BtnSecondary")
+        self.search_case.setCheckable(True)
+        self.search_case.setFixedWidth(40)
+        self.search_case.setToolTip("Враховувати регістр літер")
+        self.search_case.toggled.connect(self.search_run)
+        self.btn_find_prev = QtWidgets.QPushButton("")
+        self.btn_find_next = QtWidgets.QPushButton("")
+        for b, ic, tip, d in ((self.btn_find_prev, "arrow_up", "Попередній збіг (Shift+F3)", -1),
+                              (self.btn_find_next, "arrow_down", "Наступний збіг (F3 або Enter)", 1)):
+            b.setObjectName("BtnSecondary")
+            b.setFixedWidth(40)
+            set_icon(b, ic, size=14)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, dd=d: self.search_step(dd))
+        self.search_label = QtWidgets.QLabel("")
+        self.search_label.setObjectName("MutedLabel")
+        self.search_label.setMinimumWidth(96)
+        self.btn_find_close = QtWidgets.QPushButton("")
+        self.btn_find_close.setObjectName("BtnSecondary")
+        self.btn_find_close.setFixedWidth(40)
+        set_icon(self.btn_find_close, "clear", size=14)
+        self.btn_find_close.setToolTip("Закрити пошук (Esc)")
+        self.btn_find_close.clicked.connect(self.hide_search)
+        for w in (self.search_edit,):
+            h.addWidget(w, 1)
+        for w in (self.search_case, self.btn_find_prev, self.btn_find_next, self.search_label, self.btn_find_close):
+            h.addWidget(w)
+        sc = QtWidgets.QShortcut(QtGui.QKeySequence("Esc"), bar)
+        sc.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+        sc.activated.connect(self.hide_search)
+        self.search_bar = bar
+        self.matches, self.match_idx = [], -1
+        self._search_doc = None
+        bar.setVisible(False)
+
+    def show_search(self):
+        """Показує смугу пошуку над сторінкою й ставить у неї курсор."""
+        if self._doc is None:
+            return
+        self.search_bar.setVisible(True)
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
+        if self.search_edit.text():
+            self.search_run()
+
+    def hide_search(self):
+        self.search_bar.setVisible(False)
+        self.search_edit.blockSignals(True)
+        self.search_edit.clear()
+        self.search_edit.blockSignals(False)
+        self.matches, self.match_idx = [], -1
+        self.search_label.setText("")
+        self._search_doc = None
+        self.set_found_pages({})
+        self.view.setFocus()
+
+    def search_is_open(self):
+        return not self.search_bar.isHidden()
+
+    def search_run(self, *_):
+        """Шукає в усьому документі; перший збіг - найближчий до поточної сторінки."""
+        self._search_doc = id(self._doc)
+        q = self.search_edit.text()
+        self.matches = []
+        if q and self._doc is not None:
+            for pno, page in enumerate(self._doc):
+                self.matches.extend((pno, r) for r in ops.search_page(page, q, self.search_case.isChecked()))
+                if len(self.matches) > 5000:
+                    break
+        cur = self.page
+        self.match_idx = next((i for i, (p, _r) in enumerate(self.matches) if p >= cur), 0) if self.matches else -1
+        self._search_show(goto=bool(self.matches))
+
+    def _has_text(self):
+        return self._doc is not None and any(p.get_text("text").strip() for p in self._doc)
+
+    def search_step(self, d):
+        if not self.search_is_open():
+            return self.show_search()
+        if not self.search_edit.text():
+            self.search_edit.setFocus()
+            return
+        if self._search_doc != id(self._doc):
+            return self.search_run()
+        if not self.matches:
+            return
+        self.match_idx = (self.match_idx + d) % len(self.matches)
+        self._search_show(goto=True)
+
+    def _search_show(self, goto=False):
+        n = len(self.matches)
+        if not self.search_edit.text():
+            label = ""
+        elif n:
+            label = f"{self.match_idx + 1} / {n}"
+        else:
+            label = "немає" if self._has_text() else "немає тексту (OCR)"
+        self.search_label.setText(label)
+        self.search_label.setToolTip("У документі немає текстового шару: розпізнайте його дією «Розпізнати текст»"
+                                     if label.startswith("немає тексту") else "")
+        if goto and 0 <= self.match_idx < n:
+            pno = self.matches[self.match_idx][0]
+            if pno != self.page:
+                self.goto(pno)                    # goto сам оновить підсвітку через refresh_search
+                return
+        self._search_paint()
+
+    def _search_paint(self):
+        if self._doc is None or not len(self._doc):
+            return self.set_found_pages({})
+        per = {}
+        for i, (p, r) in enumerate(self.matches):
+            if p >= len(self._doc):
+                continue
+            rects, cur = per.setdefault(p, ([], -1))
+            if i == self.match_idx:
+                per[p] = (rects, len(rects))
+            rects.append(tuple(pymupdf.Rect(r) * self._doc[p].rotation_matrix))
+        if not self._cont():                         # одна сторінка - підсвічуємо лише поточну
+            per = {p: v for p, v in per.items() if p == self.page}
+        self.set_found_pages(per)
+
+    def refresh_search(self):
+        """Документ або сторінка змінилися: оновлює збіги, якщо пошук відкритий."""
+        if not self.search_is_open() or not self.search_edit.text():
+            return
+        if self._search_doc != id(self._doc):
+            keep = self.match_idx
+            self.search_run()
+            if self.matches:
+                self.match_idx = min(max(keep, 0), len(self.matches) - 1)
+                self._search_show()
+        else:
+            self._search_paint()
+
     def set_top_bar(self, widget):
         """Показує віджет дії над сторінкою (None - прибрати); сам віджет лишається за дією."""
         while self._top.count():
@@ -1135,6 +1285,7 @@ class PagePreview(QtWidgets.QWidget):
             self._open_current()
         self._render()
         self.page_changed.emit(self.page)
+        self.refresh_search()
 
     def _open_current(self):
         wf = self.wf
@@ -1156,6 +1307,8 @@ class PagePreview(QtWidgets.QWidget):
         self._note = ""
         self._open_current()
         self._render()
+        if self.search_is_open():
+            self.hide_search() if self._doc is None else self.refresh_search()
 
     # --- перегляд документів Office/тексту через PDF-копію ---------------------
     @staticmethod
@@ -1209,6 +1362,7 @@ class PagePreview(QtWidgets.QWidget):
         if self._doc is None:
             self._note = f"Не вдалося підготувати перегляд.\n{error}"[:300]
         self._render()
+        self.refresh_search()
 
     def goto(self, n):
         count = self._page_count()
@@ -1219,6 +1373,7 @@ class PagePreview(QtWidgets.QWidget):
             if self._cont():
                 self._scroll_to_page(n)
             self.page_changed.emit(n)
+            self.refresh_search()
 
     def _page_step(self, d):
         """Колесо на краю сторінки гортає до сусідньої (не частіше, ніж раз на чверть секунди)."""
@@ -1381,8 +1536,13 @@ class PagePreview(QtWidgets.QWidget):
         act_copy = menu.addAction("Копіювати")
         act_copy.setEnabled(bool(self._sel_text))
         act_all = menu.addAction("Вибрати весь текст сторінки")
+        menu.addSeparator()
+        act_find = menu.addAction("Знайти…\tCtrl+F")
+        act_find.setEnabled(self._doc is not None)
         chosen = menu.exec_(gpos)
-        if chosen is act_copy:
+        if chosen is act_find:
+            self.show_search()
+        elif chosen is act_copy:
             self._copy_selection()
         elif chosen is act_all:
             self.select_all_text()
@@ -1537,7 +1697,8 @@ class PagePreview(QtWidgets.QWidget):
         box = self.scroll.viewport().size()
         if self.fit:                                   # «по вікну» у стрічці = за шириною сторінки
             sb = self.scroll.verticalScrollBar().sizeHint().width()     # місце під вертикальну смугу
-            fit = max(box.width() - 2 * self.MARGIN - sb - 4, 100) / maxw
+            fit = min(max(box.width() - 2 * self.MARGIN - sb - 4, 100) / maxw,
+                      max(box.height() - 2 * self.MARGIN - 4, 100) / maxh)     # сторінка цілком
             self.scale = self._clamp_scale(fit, maxw, maxh)
         scale = self._clamp_scale(self.scale, maxw, maxh)
         self.scale = scale

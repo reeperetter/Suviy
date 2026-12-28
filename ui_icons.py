@@ -271,6 +271,10 @@ def create_vector_icon(icon_type: str, color: str = None, size: int = 64) -> QtG
         p.drawLine(a, 6, b, 16)
         p.drawLine(b, 16, a, 26)
 
+    elif icon_type == "search":
+        p.drawEllipse(QtCore.QPointF(14, 14), 8, 8)
+        p.drawLine(20, 20, 27, 27)
+
     elif icon_type in ("zoom_in", "zoom_out"):
         p.drawEllipse(QtCore.QPointF(14, 14), 8, 8)
         p.drawLine(20, 20, 27, 27)

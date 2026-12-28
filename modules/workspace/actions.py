@@ -55,6 +55,7 @@ class RunContext:
 
 class Action:
     id = ""
+    in_dialog = False      # параметри відкриваються у вікні, а не в бічній панелі
     title = ""
     group = ""
     icon = ""
@@ -144,6 +145,7 @@ class CompressAction(Action):
 
 class MergeAction(Action):
     id = "merge"
+    in_dialog = True
     title = "Об'єднати"
     group = "Сторінки"
     icon = "merge"
@@ -172,6 +174,7 @@ class MergeAction(Action):
 
 class SplitAction(Action):
     id = "split"
+    in_dialog = True
     title = "Розділити"
     group = "Сторінки"
     icon = "split"

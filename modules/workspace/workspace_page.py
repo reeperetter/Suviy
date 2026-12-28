@@ -69,6 +69,28 @@ class _RibbonApi:
         self._items = []
 
 
+class _ActionDialog(QtWidgets.QDialog):
+    """Вікно параметрів для пакетних дій (злиття, розділення): не займає місце поруч із переглядом."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self._page = page
+        self.setObjectName("ActionDialog")
+        self.setModal(False)
+        self.setMinimumWidth(420)
+        QtWidgets.QVBoxLayout(self).setContentsMargins(10, 10, 10, 10)
+
+    def closeEvent(self, e):
+        if self._page._running:
+            e.ignore()                      # дію виконано ще не до кінця
+            return
+        super().closeEvent(e)
+
+    def reject(self):
+        if not self._page._running:
+            super().reject()
+
+
 class _FileList(QtWidgets.QListWidget):
     files_dropped = QtCore.pyqtSignal(list)
 
@@ -700,8 +722,51 @@ class WorkspacePage(QtWidgets.QWidget):
             sizes = self._split.sizes()
             self._split.setSizes([sizes[0], max(sizes[1] - (need - sizes[2]), 300), need])
 
+    def _open_dialog(self):
+        if getattr(self, "_dlg", None) is not None:
+            return
+        dlg = _ActionDialog(self)
+        dlg.setWindowTitle(self.current.title)
+        self.side.takeWidget()
+        self.actions_box.setParent(dlg)
+        dlg.layout().addWidget(self.actions_box)
+        self.actions_box.show()
+        dlg.finished.connect(self._dialog_closed)
+        self._dlg = dlg
+        dlg.show()
+        dlg.raise_()
+
+    def _close_dialog(self, notify=True):
+        dlg = getattr(self, "_dlg", None)
+        if dlg is None:
+            return
+        self._dlg = None
+        try:
+            dlg.finished.disconnect(self._dialog_closed)
+        except TypeError:
+            pass
+        dlg.layout().removeWidget(self.actions_box)
+        self.actions_box.setParent(None)
+        self.side.setWidget(self.actions_box)
+        dlg.hide()
+        dlg.deleteLater()
+
+    def _dialog_closed(self, *_):
+        """Користувач закрив вікно хрестиком/Esc: дія знімається."""
+        self._close_dialog()
+        if self.current is not None and getattr(self.current, "in_dialog", False):
+            self.action_group.setExclusive(False)
+            self.action_buttons[self.current.id].setChecked(False)
+            self.action_group.setExclusive(True)
+            self._select_action(None)
+
     def _show_side(self, on):
         """Права панель параметрів з'являється лише коли вибрано дію; інакше перегляд займає все вікно."""
+        if on and getattr(self.current, "in_dialog", False):
+            self.side.setVisible(False)
+            self._open_dialog()
+            return
+        self._close_dialog()
         if on and not self.side.isVisible():
             self.side.setVisible(True)
             sizes = self._split.sizes()
@@ -796,4 +861,6 @@ class WorkspacePage(QtWidgets.QWidget):
                 self._on_log("Готово (нових файлів немає).")
         finally:
             self._hold = False
+        if not error and getattr(self, "_dlg", None) is not None:
+            self._select_action(None)              # вікно параметрів зробило своє
         self._update_actions()

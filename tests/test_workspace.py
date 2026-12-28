@@ -1724,3 +1724,31 @@ def test_document_tabs_follow_files_and_selection(qapp, tmp_path):
     assert [f.name for f in page.model.files] == ["b.pdf"] and t.count() == 1
     page.model.remove([0])
     assert t.isHidden()
+
+
+def test_merge_and_split_open_in_dialog_not_side_panel(qapp, tmp_path):
+    a = make_pdf(tmp_path / "a.pdf", 1, "A")
+    b = make_pdf(tmp_path / "b.pdf", 2, "B")
+    page = _page_with_convert(qapp, tmp_path, [a, b])
+    page.resize(1000, 700)
+    page.show()
+    page._select_rows([])
+    page.action_buttons["merge"].click()
+    assert page.side.isHidden() and page._dlg is not None and page._dlg.isVisible()
+    assert page.actions_box.parentWidget() is page._dlg
+    page._dlg.reject()                                    # закрили вікно: дію знято, панель на місці
+    assert page.current is None and page._dlg is None
+    assert page.actions_box.parentWidget() is not None and page.side.widget() is page.actions_box
+    page.action_buttons["print"].click()                  # звичайні дії - як і раніше в бічній панелі
+    assert page.side.isVisible() and page._dlg is None
+    page.action_buttons["merge"].click()
+    assert page._dlg is not None and page.side.isHidden()
+    page.run_action()
+    for _ in range(200):
+        qapp.processEvents()
+        if not page._running:
+            break
+        import time
+        time.sleep(0.02)
+    qapp.processEvents()
+    assert page._dlg is None and page.current is None     # після успіху вікно саме закривається

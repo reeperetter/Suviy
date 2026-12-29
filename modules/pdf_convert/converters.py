@@ -233,27 +233,59 @@ def _spreadsheet_to_xlsx(src, tmp):
     return out
 
 
+def _page_is_blank(page):
+    """Немає тексту й зображень, а намальовано щонайбільше сітку (прямі лінії й прямокутники: рамки та
+    заливка порожніх клітинок). Діаграми містять підписи або криві, тож такими не вважаються."""
+    if page.get_text("text").strip() or page.get_images():
+        return False
+    return all(it[0] in ("l", "re") for d in page.get_drawings() for it in d["items"])
+
+
+def drop_blank_pages(pdf_path):
+    """Прибирає зі згенерованого PDF «порожні» сторінки. Офісні пакети додають їх для широких аркушів:
+    або коли не вдається втиснутися в мінімальний масштаб вписування, або коли далеко праворуч є
+    відформатовані клітинки без даних. Повертає кількість видалених сторінок; якщо порожнє все - файл
+    не чіпає."""
+    with pymupdf.open(pdf_path) as doc:
+        blank = [i for i, p in enumerate(doc) if _page_is_blank(p)]
+        if not blank or len(blank) == len(doc):
+            return 0
+        doc.delete_pages(blank)
+        tmp = pdf_path + ".tmp"
+        doc.save(tmp, garbage=3, deflate=True)
+    os.replace(tmp, pdf_path)
+    return len(blank)
+
+
+def _office_to_pdf_raw(src, out_path):
+    kind = _EXT_TO_MS.get(os.path.splitext(src)[1].lower())
+    errors = []
+    if kind and _ms_office_available(kind):
+        try:
+            _office_via_ms(src, out_path, kind)
+            return
+        except RuntimeError as e:
+            errors.append(str(e))
+    if find_soffice():
+        _office_via_libreoffice(src, out_path)
+        return
+    raise RuntimeError(("\n".join(errors) + "\n" if errors else "") + OFFICE_HINT)
+
+
 def office_to_pdf(src, out_path, fit="width", orientation="auto", **_):
     """Word/Excel/PowerPoint -> PDF. Порядок: Microsoft Office (якщо є на
     Windows) -> LibreOffice. Для таблиць fit (width|height|page|none) і
     orientation (auto|portrait|landscape) керують розбиттям на сторінки."""
+    is_sheet = os.path.splitext(src)[1].lower() in SHEET_EXT
     with tempfile.TemporaryDirectory() as tmp:
-        if os.path.splitext(src)[1].lower() in SHEET_EXT and (fit != "none" or orientation != "auto"):
+        if is_sheet and (fit != "none" or orientation != "auto"):
             patched = os.path.join(tmp, "fit.xlsx")
             spreadsheet_page_setup(_spreadsheet_to_xlsx(src, tmp), patched, fit, orientation)
             src = patched
-        kind = _EXT_TO_MS.get(os.path.splitext(src)[1].lower())
-        errors = []
-        if kind and _ms_office_available(kind):
-            try:
-                _office_via_ms(src, out_path, kind)
-                return [out_path]
-            except RuntimeError as e:
-                errors.append(str(e))
-        if find_soffice():
-            _office_via_libreoffice(src, out_path)
-            return [out_path]
-        raise RuntimeError(("\n".join(errors) + "\n" if errors else "") + OFFICE_HINT)
+        _office_to_pdf_raw(src, out_path)
+    if is_sheet:
+        drop_blank_pages(out_path)
+    return [out_path]
 
 
 # ----------------------------------------------------------------- PDF -> --
@@ -280,7 +312,9 @@ def pdf_to_txt(src, out_path, **_):
     parts = []
     with pymupdf.open(src) as doc:
         for page in doc:
-            parts.append(page.get_text("text").rstrip())
+            # sort=True: Word/LibreOffice кладуть латиницю й кирилицю в окремі фрагменти з різними шрифтами,
+            # без сортування рядок «Абзац 0: Lorem ipsum» розсипається на шматки в довільному порядку
+            parts.append(page.get_text("text", sort=True).rstrip())
     text = "\n\n".join(p for p in parts)
     if not text.strip():
         raise RuntimeError(

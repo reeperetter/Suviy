@@ -156,3 +156,78 @@ def test_pptx_ocr_pdf_has_text_only(tmp_path):
     converters.pdf_to_pptx(str(pdf), str(out))
     (texts, pics), = _texts_of(Presentation(str(out)))
     assert texts == ["Recognised text"] and pics == []
+
+
+# --- конвертації: порожні сторінки таблиць, порядок тексту ------------------------------------
+def _blank_test_pdf(path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    p.insert_text((50, 80), "Data", fontname="helv", fontsize=12)           # текст
+    p = doc.new_page()                                                      # лише сітка: рамки порожніх клітинок
+    for x in range(50, 300, 50):
+        p.draw_line((x, 50), (x, 300))
+    p.draw_rect(pymupdf.Rect(50, 50, 250, 300))
+    doc.new_page()                                                          # зовсім порожня
+    p = doc.new_page()                                                      # діаграма-«пиріг» без підписів
+    p.draw_circle((200, 200), 80, fill=(0.2, 0.4, 0.8))
+    doc.save(path)
+
+
+def test_drop_blank_pages_keeps_text_and_charts(tmp_path):
+    from modules.pdf_convert import converters as cv
+    path = str(tmp_path / "b.pdf")
+    _blank_test_pdf(path)
+    assert cv.drop_blank_pages(path) == 2
+    with pymupdf.open(path) as d:
+        assert len(d) == 2 and "Data" in d[0].get_text() and d[1].get_drawings()
+
+
+def test_drop_blank_pages_never_empties_document(tmp_path):
+    from modules.pdf_convert import converters as cv
+    path = str(tmp_path / "e.pdf")
+    d = pymupdf.open()
+    d.new_page()
+    d.new_page()
+    d.save(path)
+    assert cv.drop_blank_pages(path) == 0
+    assert len(pymupdf.open(path)) == 2
+
+
+@pytest.mark.skipif(not __import__("shutil").which("soffice"), reason="потрібен LibreOffice")
+@pytest.mark.parametrize("fit", ["width", "height", "page"])
+def test_wide_sheet_has_no_blank_pages(tmp_path, fit):
+    import openpyxl
+    from openpyxl.styles import Border, Side
+    from openpyxl.utils import get_column_letter as L
+    from modules.pdf_convert import converters as cv
+    thin = Side(style="thin")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for c in range(1, 11):
+        for r in range(1, 31):
+            ws.cell(r, c, f"{r}-{c}")
+    for c in range(11, 200):                      # порожні клітинки з рамками далеко праворуч
+        ws.column_dimensions[L(c)].width = 14
+        for r in range(1, 31):
+            ws.cell(r, c).border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    src = tmp_path / "wide.xlsx"
+    wb.save(src)
+    out = tmp_path / f"wide_{fit}.pdf"
+    cv.office_to_pdf(str(src), str(out), fit=fit)
+    with pymupdf.open(out) as d:
+        assert len(d) >= 1 and all(p.get_text().strip() for p in d)
+
+
+def test_pdf_to_txt_keeps_mixed_script_lines_together(tmp_path):
+    from modules.pdf_convert import converters as cv
+    doc = pymupdf.open()
+    p = doc.new_page()
+    p.insert_text((50, 100), "Lorem ipsum", fontname="helv", fontsize=12)    # окремі фрагменти в рядку
+    p.insert_text((200, 100), "dolor", fontname="helv", fontsize=12)
+    p.insert_text((120, 101.5), "sit", fontname="helv", fontsize=12)
+    src = str(tmp_path / "m.pdf")
+    doc.save(src)
+    out = cv.pdf_to_txt(src, str(tmp_path / "m.txt"))[0]
+    text = open(out, encoding="utf-8").read()
+    line = [ln for ln in text.splitlines() if "Lorem" in ln][0]          # усі фрагменти - в одному рядку, по порядку
+    assert line.index("Lorem") < line.index("sit") < line.index("dolor")

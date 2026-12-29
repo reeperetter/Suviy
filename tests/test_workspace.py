@@ -195,7 +195,7 @@ def _set_target(page, key):
 def test_convert_pdf_to_txt_and_images_chain(qapp, tmp_path):
     page = _page_with_convert(qapp, tmp_path, [make_pdf(tmp_path / "a.pdf", 2, "Hello world")])
     assert [page.current.target_combo.itemData(i) for i in range(page.current.target_combo.count())] == \
-        ["docx", "pptx", "xlsx", "txt", "png", "jpg"]
+        ["docx", "pptx", "xlsx", "txt", "md", "png", "jpg"]
     _set_target(page, "txt")
     run_action(qapp, page, "convert")
     assert "Hello world" in (tmp_path / "a.txt").read_text(encoding="utf-8")

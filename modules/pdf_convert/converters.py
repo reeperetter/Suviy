@@ -551,6 +551,17 @@ def pdf_to_pptx(src, out_path, dpi=150, **_):
     return [out_path]
 
 
+# ------------------------------------------------------ Markdown <-> PDF --
+def md_to_pdf(src, out_path, **kw):
+    from modules.pdf_convert.markdown_conv import md_to_pdf as f
+    return f(src, out_path, **kw)
+
+
+def pdf_to_md(src, out_path, **kw):
+    from modules.pdf_convert.markdown_conv import pdf_to_md as f
+    return f(src, out_path, **kw)
+
+
 # --------------------------------------------------------- TXT -> PDF --
 def _read_text(path):
     raw = open(path, "rb").read()

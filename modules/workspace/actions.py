@@ -381,6 +381,7 @@ CONVERT_TARGETS = {
     "pptx": ("PowerPoint (PPTX)", ".pptx"),
     "xlsx": ("Excel (XLSX)", ".xlsx"),
     "txt": ("Текст (TXT)", ".txt"),
+    "md": ("Markdown (MD)", ".md"),
     "png": ("Зображення PNG (кожна сторінка)", ""),
     "jpg": ("Зображення JPG (кожна сторінка)", ""),
 }
@@ -390,7 +391,7 @@ _IMAGE_TARGETS = ("png", "jpg")
 def convert_targets_for(wf):
     """Формати, у які можна перетворити файл."""
     if wf.kind == KIND_PDF:
-        return ["docx", "pptx", "xlsx", "txt", "png", "jpg"]
+        return ["docx", "pptx", "xlsx", "txt", "md", "png", "jpg"]
     ext = os.path.splitext(wf.path)[1].lower()
     if wf.kind in (KIND_IMAGE, KIND_OFFICE):
         return ["pdf"]
@@ -500,7 +501,9 @@ class ConvertAction(Action):
             if f.kind == KIND_IMAGE:
                 images_to_pdf([f.path], out)
                 return [out]
-            if f.kind == KIND_TEXT and ext in (".txt", ".md"):
+            if f.kind == KIND_TEXT and ext == ".md":
+                return cv.md_to_pdf(f.path, out)
+            if f.kind == KIND_TEXT and ext == ".txt":
                 return cv.txt_to_pdf(f.path, out)
             return cv.office_to_pdf(f.path, out, fit=fit, orientation=orientation)
         if target == "docx":
@@ -511,6 +514,8 @@ class ConvertAction(Action):
             return cv.pdf_to_pptx(f.path, out, dpi=dpi)
         if target == "txt":
             return cv.pdf_to_txt(f.path, out)
+        if target == "md":
+            return cv.pdf_to_md(f.path, out)
         return cv.pdf_to_images(f.path, out, fmt=target, dpi=dpi)
 
     def run(self, ctx):

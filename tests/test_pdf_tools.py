@@ -231,3 +231,70 @@ def test_pdf_to_txt_keeps_mixed_script_lines_together(tmp_path):
     text = open(out, encoding="utf-8").read()
     line = [ln for ln in text.splitlines() if "Lorem" in ln][0]          # усі фрагменти - в одному рядку, по порядку
     assert line.index("Lorem") < line.index("sit") < line.index("dolor")
+
+
+# --- Markdown <-> PDF ---------------------------------------------------------------------------
+_MD = """---
+title: x
+---
+# Заголовок
+
+Абзац з **жирним**, *курсивом* і `кодом`.
+
+- один
+  - вкладений
+- два
+
+| А | Б |
+|---|--:|
+| 1 | 2 |
+
+---
+
+Кінець після лінії.
+"""
+
+
+def test_markdown_html_front_matter_and_hr_do_not_swallow_text():
+    from modules.pdf_convert.markdown_conv import markdown_to_html
+    h = markdown_to_html(_MD)
+    assert "title: x" not in h and "<h1>Заголовок</h1>" in h
+    assert "<b>жирним</b>" in h and "<i>курсивом</i>" in h and "<code>кодом</code>" in h
+    assert "<ul><li>один<ul><li>вкладений</li></ul></li><li>два</li></ul>" in h
+    assert "<table>" in h and 'align="right">2<' in h
+    assert "<hr/>" in h and "Кінець після лінії." in h
+
+
+def test_markdown_html_escapes_raw_text():
+    from modules.pdf_convert.markdown_conv import markdown_to_html
+    h = markdown_to_html("a < b & <script>x</script>")
+    assert "<script>" not in h and "&lt;" in h
+
+
+def test_md_to_pdf_renders_formatted_cyrillic_and_pdf_to_md_roundtrips(tmp_path):
+    from modules.pdf_convert import converters as cv
+    src = tmp_path / "doc.md"
+    src.write_text(_MD, encoding="utf-8")
+    out = str(tmp_path / "doc.pdf")
+    assert cv.md_to_pdf(str(src), out) == [out]
+    with pymupdf.open(out) as d:
+        text = d[0].get_text()
+        assert "Заголовок" in text and "# " not in text and "**" not in text and "Кінець після лінії." in text
+    md = cv.pdf_to_md(out, str(tmp_path / "back.md"))[0]
+    back = open(md, encoding="utf-8").read()
+    assert back.startswith("# Заголовок") and "- один" in back and "| А | Б |" in back
+
+
+def test_pdf_to_md_refuses_scan_without_text(tmp_path):
+    from modules.pdf_convert import converters as cv
+    d = pymupdf.open()
+    d.new_page()
+    src = str(tmp_path / "s.pdf")
+    d.save(src)
+    with pytest.raises(RuntimeError, match="текстового шару"):
+        cv.pdf_to_md(src, str(tmp_path / "s.md"))
+
+
+def test_convert_targets_include_markdown():
+    from modules.workspace import actions
+    assert "md" in actions.CONVERT_TARGETS and actions.CONVERT_TARGETS["md"][1] == ".md"

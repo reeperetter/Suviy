@@ -1,3 +1,5 @@
+import os
+
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from modules.common.settings import app_settings
@@ -37,6 +39,23 @@ class MainHubWindow(QtWidgets.QMainWindow):
             self.show()
         else:
             self.showMaximized()
+
+    def open_paths(self, paths):
+        """Відкриває файли, передані з командного рядка або іншим запуском програми, і виводить вікно вперед."""
+        self.go_to_module(0)
+        added = self.workspace_page.add_paths(paths, origin="added")
+        if len(added) == 1:                                  # один файл - одразу показуємо його
+            self.workspace_page._select_rows([self.workspace_page.model.files.index(added[0])])
+        elif not added:                                      # вже у списку: просто вибираємо його
+            files = self.workspace_page.model.files
+            rows = [i for i, f in enumerate(files) if os.path.abspath(f.path) in {os.path.abspath(p) for p in paths}]
+            if len(rows) == 1:
+                self.workspace_page._select_rows(rows)
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def closeEvent(self, event):
         try:

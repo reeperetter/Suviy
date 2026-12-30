@@ -28,7 +28,7 @@ extproc.install()
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from hub_window import MainHubWindow
-from modules.common import desktop_integration
+from modules.common import desktop_integration, single_instance
 from modules.common.settings import app_settings
 from ui_icons import create_vector_icon
 from theme import apply_theme, install_wheel_guard, COLORS
@@ -88,6 +88,9 @@ def offer_desktop_integration(window):
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    open_paths = single_instance.paths_from_argv(sys.argv[1:])
+    if open_paths and single_instance.send_to_running(open_paths):
+        return                      # файл відкриє вже запущена копія
     if sys.platform.startswith("linux"):
         # Wayland зіставляє вікно з ярликом (.desktop) за цим іменем -> правильна іконка.
         app.setDesktopFileName(desktop_integration.APP_ID)
@@ -107,6 +110,10 @@ def main():
     # лише сповіщення, без жодних дій без згоди користувача.
     QtCore.QTimer.singleShot(2500, window.updater.check)
     QtCore.QTimer.singleShot(800, lambda: offer_desktop_integration(window))
+    server = single_instance.OpenServer(app)
+    server.paths_received.connect(window.open_paths)
+    if open_paths:                  # програма за замовчуванням для PDF / «Відкрити за допомогою»
+        QtCore.QTimer.singleShot(0, lambda: window.open_paths(open_paths))
 
     sys.exit(app.exec_())
 

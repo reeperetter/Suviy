@@ -42,6 +42,8 @@ class MainHubWindow(QtWidgets.QMainWindow):
 
     def open_paths(self, paths):
         """Відкриває файли, передані з командного рядка або іншим запуском програми, і виводить вікно вперед."""
+        from modules.common import crashlog
+        crashlog.logger.info("Відкриваємо файли: %r", paths)
         self.go_to_module(0)
         added = self.workspace_page.add_paths(paths, origin="added")
         if len(added) == 1:                                  # один файл - одразу показуємо його

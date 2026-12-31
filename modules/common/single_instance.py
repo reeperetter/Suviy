@@ -23,18 +23,37 @@ def server_name():
     return f"suviy-open-{user}"
 
 
+def _as_path(a):
+    a = a.strip().strip('"')
+    if a.startswith("file://"):
+        a = unquote(urlparse(a).path)
+        if os.name == "nt" and len(a) > 2 and a[0] == "/" and a[2] == ":":      # file:///C:/...
+            a = a[1:]
+    return os.path.abspath(a)
+
+
+def _supported(p):
+    return os.path.isfile(p) and os.path.splitext(p)[1].lower() in ALL_EXT
+
+
 def paths_from_argv(argv):
+    """Існуючі файли підтримуваних типів з аргументів запуску.
+
+    Якщо жоден аргумент сам по собі не є файлом, пробуємо склеїти сусідні через пробіл: коли файл
+    пов'язано з програмою командою без лапок (``Suviy.exe %1``), Windows розбиває шлях із пробілами
+    (``C:\\Мої документи\\a.pdf``) на кілька аргументів."""
+    args = [a for a in argv if not a.startswith("-")]
     out = []
-    for a in argv:
-        if a.startswith("-"):
-            continue
-        if a.startswith("file://"):
-            a = unquote(urlparse(a).path)
-            if os.name == "nt" and len(a) > 2 and a[0] == "/" and a[2] == ":":      # file:///C:/...
-                a = a[1:]
-        p = os.path.abspath(a)
-        if os.path.isfile(p) and os.path.splitext(p)[1].lower() in ALL_EXT and p not in out:
+    for a in args:
+        p = _as_path(a)
+        if _supported(p) and p not in out:
             out.append(p)
+    if not out and len(args) > 1:
+        for i in range(len(args)):
+            for j in range(len(args), i + 1, -1):                 # найдовше склеювання - першим
+                p = _as_path(" ".join(args[i:j]))
+                if _supported(p):
+                    return [p]
     return out
 
 

@@ -50,3 +50,14 @@ def test_open_paths_selects_single_file_and_shows_it(qapp, tmp_path):
     assert wp.preview.wf is not None and wp.preview.wf.path == str(a)
     win.open_paths([str(a)])                                          # повторно: без дубліката
     assert len(wp.model.files) == 1
+
+
+def test_paths_from_argv_joins_unquoted_path_with_spaces(tmp_path):
+    d = tmp_path / "Мої документи"
+    d.mkdir()
+    a = make_pdf(d / "звіт 2026.pdf", 1, "x")
+    # так приходить шлях, коли команда файлової асоціації записана без лапок: Suviy.exe %1
+    parts = str(a).split(" ")
+    assert len(parts) > 1
+    assert si.paths_from_argv(parts) == [os.path.abspath(a)]
+    assert si.paths_from_argv(['"' + str(a) + '"']) == [os.path.abspath(a)]      # лапки зайві

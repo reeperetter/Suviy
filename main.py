@@ -89,7 +89,9 @@ def offer_desktop_integration(window):
 def main():
     app = QtWidgets.QApplication(sys.argv)
     open_paths = single_instance.paths_from_argv(sys.argv[1:])
+    crashlog.logger.info("Аргументи запуску: %r -> файли для відкриття: %r", sys.argv[1:], open_paths)
     if open_paths and single_instance.send_to_running(open_paths):
+        crashlog.logger.info("Файл передано працюючій копії, цей процес завершується")
         return                      # файл відкриє вже запущена копія
     if sys.platform.startswith("linux"):
         # Wayland зіставляє вікно з ярликом (.desktop) за цим іменем -> правильна іконка.
